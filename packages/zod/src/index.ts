@@ -25,6 +25,9 @@ import {
   type GeneratorOptions,
   type GeneratorVerbOptions,
   getAtPath,
+  getComponentKey,
+  getComponentSchema,
+  getRef,
   getModuleIdentifiers,
   getDynamicAnchorName,
   getCustomFormatType,
@@ -53,6 +56,7 @@ import {
   isString,
   jsStringEscape,
   jsStringLiteralEscape,
+  type NormalizedFormatTypeConfig,
   type NormalizedOverrideOutput,
   type OpenApiNonBooleanSchemaObject,
   type OpenApiParameterObject,
@@ -93,6 +97,7 @@ import { getRefinementImports } from './callable-serializer';
 import {
   type CircularRef,
   getCircularRef,
+  getCycleKeys,
   isCircularRefKey,
   keepCircularRef,
   resolveCircularRef,
@@ -1466,10 +1471,15 @@ const canBeBigInt = (
   );
 };
 
+const getFormatTransform = (formatType: NormalizedFormatTypeConfig) =>
+  formatType.zod?.transform ??
+  (formatType.decode &&
+    `(value) => ${callFormatTypeFunction(formatType.decode, 'value')}`);
+
 /**
  * Writes a default with its date strings as `Date`s, which is what `zod.date()`
  * takes, and with `renamesKeys` its keys as the model names them. A default
- * that Zod parses, as `.prefault()` and all of Zod 3 do, keeps its keys.
+ * that Zod parses via `.prefault()` or Zod 3 `.default()` keeps its keys.
  *
  * `isChanged` tells whether either changed the default. `hasTuple` tells whether
  * it sets a tuple, which widens to an array in a named const, or a value of
@@ -1535,6 +1545,15 @@ const formatModelDefault = (
     }
 
     if (isString(value)) {
+      const mapped =
+        renamesKeys &&
+        schema &&
+        getCustomFormatType(schema, context.output.override);
+      const transform = mapped && getFormatTransform(mapped);
+      if (transform) {
+        changes += 1;
+        return `zod.string().transform(${transform}).parse(${JSON.stringify(value)})`;
+      }
       if (schema && !context.jsonInput && isDateSchema(schema, context)) {
         changes += 1;
         return `new Date(${JSON.stringify(value)})`;
@@ -1797,20 +1816,40 @@ const DROPPED_KEYWORDS = [
 // branch with only `required`/`not`/annotations), or a union with such a member.
 const isPermissiveDefinition = (
   definition: ZodValidationSchemaDefinition,
+  context?: ContextSpec,
 ): boolean => {
   const first = definition.functions.at(0);
   if (!first) return true;
   const [fn, args] = first;
   if (fn === 'unknown' || fn === 'any') return true;
+  if (context && fn === 'namedRef') {
+    const { sourceRef } = args as NamedRefArgs;
+    const target = getComponentSchema(sourceRef, context);
+    if (target === true) return true;
+    if (!target || resolveZodType(target) !== 'unknown') return false;
+    const resolved = resolveNamedSchema(sourceRef, context);
+    return (
+      !!resolved &&
+      isPermissiveDefinition(
+        generateZodValidationSchemaDefinition(
+          resolved,
+          context,
+          sourceRef,
+          false,
+          false,
+        ),
+      )
+    );
+  }
   const base = decodeDiscriminatorSeparator(fn)?.base ?? fn;
   if (base === 'oneOf' || base === 'anyOf') {
-    return (args as ZodValidationSchemaDefinition[]).some(
-      isPermissiveDefinition,
+    return (args as ZodValidationSchemaDefinition[]).some((member) =>
+      isPermissiveDefinition(member, context),
     );
   }
   if (base === 'allOf') {
-    return (args as ZodValidationSchemaDefinition[]).every(
-      isPermissiveDefinition,
+    return (args as ZodValidationSchemaDefinition[]).every((member) =>
+      isPermissiveDefinition(member, context),
     );
   }
   return false;
@@ -2119,6 +2158,158 @@ const renderRenameTransform = (renames: PropertyRename[]): string => {
   return `({ ${pattern}, ...rest }) => ({ ...rest, ${entries.join(', ')} })`;
 };
 
+// Zod 3 parses a default as input. Follow only the properties and items
+// reached by that input, stopping when the same default is needed again.
+const repeatsDefault = (
+  schema: unknown,
+  value: unknown,
+  context: ContextSpec,
+  defaults = new Set<object>(),
+  refs = new Set<string>(),
+): boolean => {
+  if (!isObject(schema)) return false;
+  if (value === undefined && schema.default !== undefined) {
+    if (defaults.has(schema)) return true;
+    defaults = new Set(defaults).add(schema);
+    value = schema.default;
+  }
+  if (!isObject(value) && !Array.isArray(value)) return false;
+  const ref = getCircularRef(schema)?.ref ?? getRef(schema);
+  if (
+    ref &&
+    !refs.has(ref) &&
+    repeatsDefault(
+      getComponentSchema(ref, context),
+      value,
+      context,
+      defaults,
+      new Set(refs).add(ref),
+    )
+  )
+    return true;
+  for (const key of ['allOf', 'anyOf', 'oneOf']) {
+    const members = schema[key];
+    if (
+      Array.isArray(members) &&
+      members.some((member) =>
+        repeatsDefault(member, value, context, defaults, refs),
+      )
+    )
+      return true;
+  }
+  if (Array.isArray(value)) {
+    const prefix = Array.isArray(schema.prefixItems) ? schema.prefixItems : [];
+    // Tuple positions are dereferenced before generation. Only MCP keeps
+    // their circular refs. Rest items use the ordinary array schema.
+    return value.some((item, index) =>
+      index < prefix.length
+        ? !!context.circularRefs &&
+          repeatsDefault(prefix[index], item, context, defaults)
+        : repeatsDefault(schema.items, item, context, defaults),
+    );
+  }
+  const properties = isObject(schema.properties) ? schema.properties : {};
+  return (
+    Object.entries(properties).some(([key, property]) =>
+      repeatsDefault(
+        property,
+        Object.hasOwn(value, key) ? value[key] : undefined,
+        context,
+        defaults,
+      ),
+    ) ||
+    (isObject(schema.additionalProperties) &&
+      Object.entries(value).some(
+        ([key, item]) =>
+          !Object.hasOwn(properties, key) &&
+          repeatsDefault(schema.additionalProperties, item, context, defaults),
+      ))
+  );
+};
+
+// Match the default lookup used for optional keys in recursive input types.
+const findInputDefault = (
+  node: unknown,
+  context: ContextSpec,
+  seen = new Set<unknown>(),
+): unknown => {
+  if (seen.has(node)) return;
+  seen.add(node);
+  const schema = resolveDefaultSchema(node, context);
+  if (!schema || schema.default !== undefined) return schema?.default;
+  for (const members of [schema.allOf, schema.anyOf, schema.oneOf]) {
+    for (const member of members ?? []) {
+      const value = findInputDefault(member, context, seen);
+      if (value !== undefined) return value;
+    }
+  }
+};
+
+// A transform returns output directly, so complete its required keys without
+// expanding optional defaults that would start the same cycle again.
+const fillRequiredDefaults = (
+  node: unknown,
+  value: unknown,
+  context: ContextSpec,
+  path: string,
+  active = new Set<unknown>(),
+): void => {
+  if (!isObject(value) && !Array.isArray(value)) return;
+  const schema = resolveDefaultSchema(node, context);
+  if (!schema) return;
+  let target = schema;
+  const seen = new Set<object>();
+  const type = Array.isArray(value) ? 'array' : 'object';
+  while (!target.properties && !target.required && !seen.has(target)) {
+    seen.add(target);
+    const members = (target.anyOf ?? target.oneOf ?? target.allOf)
+      ?.map((member) => resolveUnionMemberSchema(member, context))
+      .filter(
+        (member) =>
+          member && (!member.type || [member.type].flat().includes(type)),
+      );
+    if (members?.length !== 1 || !members[0]) break;
+    target = members[0];
+  }
+  if (Array.isArray(value)) {
+    const prefix = (target.prefixItems ?? []) as unknown[];
+    value.forEach((item, index) =>
+      fillRequiredDefaults(
+        prefix[index] ?? target.items,
+        item,
+        context,
+        path,
+        active,
+      ),
+    );
+    return;
+  }
+  const { properties, required } = getObjectLevel(target, path, context);
+  for (const key of new Set([...Object.keys(value), ...required])) {
+    const property = properties[key] ?? target.additionalProperties;
+    if (Object.hasOwn(value, key)) {
+      fillRequiredDefaults(property, value[key], context, path, active);
+      continue;
+    }
+    const fallback = findInputDefault(property, context);
+    if (fallback === undefined) continue;
+    if (active.has(property)) {
+      throw new Error(
+        `Recursive default at ${path} has no finite value in Zod 3`,
+      );
+    }
+    const child = structuredClone(fallback);
+    Object.defineProperty(value, key, { value: child, enumerable: true });
+    fillRequiredDefaults(
+      property,
+      child,
+      context,
+      path,
+      new Set(active).add(property),
+    );
+  }
+};
+
 export const generateZodValidationSchemaDefinition = (
   schemaInput: OpenApiSchemaObject | OpenApiReferenceObject | undefined,
   context: ContextSpec,
@@ -2204,6 +2395,40 @@ export const generateZodValidationSchemaDefinition = (
   },
 ): ZodValidationSchemaDefinition => {
   const path = rules?.path ?? name;
+  const component =
+    !isZodV4 && (rules?.useReusableSchemas || context.circularRefs)
+      ? getComponentKey(path.split(' > ', 1)[0])
+      : undefined;
+  const recursive =
+    component !== undefined && getCycleKeys(context).has(component);
+  let recursiveDefault = false;
+  if (
+    recursive &&
+    isObject(schemaInput) &&
+    'default' in schemaInput &&
+    schemaInput.default !== undefined &&
+    repeatsDefault(schemaInput, undefined, context)
+  ) {
+    recursiveDefault = true;
+    const value = structuredClone(schemaInput.default);
+    fillRequiredDefaults(schemaInput, value, context, path);
+    schemaInput = { ...schemaInput, default: value };
+  }
+  const pushDefaultEntry = (
+    chain: ZodValidationSchemaDefinition['functions'],
+    entry: [string, unknown],
+  ) => {
+    if (recursiveDefault) {
+      const fallback = entry[1] as string;
+      // Keep inline literals contextually typed and copy shared defaults per parse.
+      const transform = isBindingIdentifier(fallback)
+        ? `(value) => value === undefined ? structuredClone(${fallback}) : value`
+        : `(value): Exclude<typeof value, undefined> => value === undefined ? ${fallback} : value`;
+      chain.push(['optional', undefined], ['transform', transform]);
+    } else {
+      chain.push(entry);
+    }
+  };
   // Boolean schemas are real schemas: `true` ≡ `{}` (unknown) and
   // `false` ≡ `{ not: {} }` (never), matching the models core emits for them.
   // `false` takes the object form, so it gets the same modifiers and metadata.
@@ -2301,7 +2526,7 @@ export const generateZodValidationSchemaDefinition = (
         siblingSchema,
         name,
         context,
-        isZodV4 && defaultFn === 'default',
+        recursiveDefault || (isZodV4 && defaultFn === 'default'),
         isOpen,
       );
       const defaultLiteral =
@@ -2328,7 +2553,7 @@ export const generateZodValidationSchemaDefinition = (
           if (isObject(siblingSchema.default)) {
             objectDefaults.set(entry, siblingSchema.default);
           }
-          functions.push(entry);
+          pushDefaultEntry(functions, entry);
         } else {
           consts.push(`export const ${defaultVarName} = ${defaultLiteral};`);
           functions.push([defaultFn, defaultVarName]);
@@ -3076,7 +3301,7 @@ export const generateZodValidationSchemaDefinition = (
       // oxlint-disable-next-line typescript/no-unnecessary-condition
       context.output?.override?.zod?.generateXor &&
       (schema.discriminator !== undefined ||
-        baseSchemas.some(isPermissiveDefinition) ||
+        baseSchemas.some((member) => isPermissiveDefinition(member)) ||
         !schemas.every((member, index) =>
           isFaithfullyRendered(
             withSiblingProperties(withParentType(member), pathOf(index)),
@@ -3131,7 +3356,7 @@ export const generateZodValidationSchemaDefinition = (
       !context.output.override.zod.generateXor &&
       isZodV4 &&
       supportsZodXor(context.output.packageJson) &&
-      !baseSchemas.some(isPermissiveDefinition) &&
+      !baseSchemas.some((member) => isPermissiveDefinition(member)) &&
       schemas.every((member, index) =>
         isFaithfullyRendered(
           withSiblingProperties(withParentType(member), pathOf(index)),
@@ -3289,7 +3514,7 @@ export const generateZodValidationSchemaDefinition = (
         schema,
         name,
         context,
-        !isWireDefault,
+        recursiveDefault || !isWireDefault,
         isOpen,
       );
     const formatted = formatDefault(false);
@@ -3518,7 +3743,14 @@ export const generateZodValidationSchemaDefinition = (
         defaultValue = undefined;
       }
     }
-    if (defaultValue) {
+    if (
+      recursiveDefault &&
+      datedDefault &&
+      findCustomFormatType(schema, context)
+    ) {
+      // Run user transforms on demand, not when importing the schema.
+      defaultVarName = datedDefault;
+    } else if (defaultValue) {
       consts.push(`export const ${defaultVarName} = ${defaultValue};`);
     }
   }
@@ -3565,7 +3797,7 @@ export const generateZodValidationSchemaDefinition = (
     if (isObject(schema.default)) {
       objectDefaults.set(entry, schema.default);
     }
-    functions.push(entry);
+    pushDefaultEntry(functions, entry);
   };
 
   // Handle multi-type schemas (OpenAPI 3.1+ type arrays)
@@ -3786,10 +4018,7 @@ export const generateZodValidationSchemaDefinition = (
           break;
         }
         if (formatType) {
-          formatTypeTransform =
-            formatType.zod?.transform ??
-            (formatType.decode &&
-              `(value) => ${callFormatTypeFunction(formatType.decode, 'value')}`);
+          formatTypeTransform = getFormatTransform(formatType);
           if (!formatTypeTransform) {
             throw getFormatTypeError(
               schema.format,
@@ -4009,7 +4238,10 @@ export const generateZodValidationSchemaDefinition = (
             ...(rules?.additionalRequired ?? []),
           ]);
 
-          functions.push([
+          const object: [
+            string,
+            Record<string, ZodValidationSchemaDefinition>,
+          ] = [
             objectType,
             Object.keys(properties)
               .map((key) => ({
@@ -4035,7 +4267,23 @@ export const generateZodValidationSchemaDefinition = (
                   ),
               }))
               .reduce((acc, curr) => ({ ...acc, ...curr }), {}),
-          ]);
+          ];
+          if (recursive) {
+            for (const [key, field] of Object.entries(object[1])) {
+              if (
+                requiredKeys.has(key) &&
+                isPermissiveDefinition(field, context)
+              ) {
+                const description = field.functions.at(-1)?.[0] === 'describe';
+                field.functions.splice(
+                  description ? -1 : field.functions.length,
+                  0,
+                  ['requiredUnknown', undefined],
+                );
+              }
+            }
+          }
+          functions.push(object);
 
           if (allowsAnyAdditional) {
             if (!isZodV4) {
@@ -7507,7 +7755,13 @@ ${Object.entries(objectArgs)
   ): string => {
     let expression = '';
     for (const property of functions) {
-      if (property[0] === 'refine') {
+      if (property[0] === 'requiredUnknown') {
+        // Zod 3 makes a key optional when its input or output includes undefined.
+        const schema = expression.startsWith('.')
+          ? `zod${expression}`
+          : expression;
+        expression = `zod.custom<{} | null>().pipe(${schema}).refine((value): value is {} | null => value !== undefined)`;
+      } else if (property[0] === 'refine') {
         expression = renderZodRefine(
           property[1],
           variant,
@@ -8095,6 +8349,7 @@ const parseBodyAndResponse = ({
             required: true,
             useReusableSchemas,
             schemaExtension,
+            path: !isZodV4 && context.circularRefs ? getRef(schema) : undefined,
             urlEncoded: isFormUrlEncoded,
           },
         ),
@@ -9727,6 +9982,7 @@ const generateZodRoute = async (
         isZodV4,
         {
           required: true,
+          path: isZodV4 ? undefined : target.ref,
           additionalRequired: [...required],
           constNameRegistry,
           schemaExtension,
@@ -9822,6 +10078,7 @@ const generateZodRoute = async (
             isZodV4,
             {
               required: true,
+              path: isZodV4 ? undefined : target.ref,
               additionalRequired: [...required],
               constNameRegistry,
               schemaExtension,
