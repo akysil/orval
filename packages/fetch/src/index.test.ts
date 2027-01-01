@@ -11,8 +11,6 @@ import type {
 } from '@orval/core';
 import {
   getBody,
-  getDateOnlyQueryParams,
-  getOperationParameters,
   getParams,
   getProps,
   getResponse,
@@ -2860,13 +2858,11 @@ describe('generateRequestFunction — useDatesTransform', () => {
     ).toBeGreaterThan(operation);
   });
 
-  it('converts only the request for the mcp client', () => {
+  it('emits nothing for the mcp client', () => {
     const context = makeContext();
     context.output.client = OutputClient.MCP;
     const implementation = generate(datedVerbOptions(), context);
-    expect(implementation).toContain(
-      'body: JSON.stringify(serializeUpdateAppointmentRequest(appointment))',
-    );
+    expect(implementation).not.toContain('serializeUpdateAppointmentRequest');
     expect(implementation).not.toContain(
       'deserializeUpdateAppointmentResponse',
     );
@@ -4267,16 +4263,7 @@ describe('generateRequestFunction — date-only query parameters (#5147)', () =>
   ) => {
     const implementation = generateImplementation(
       makeVerbOptions({
-        queryParams: {
-          ...STUB_QUERY_PARAMS,
-          dateOnlyParams: getDateOnlyQueryParams(
-            getOperationParameters(
-              { pathRoute: '/pets', verb: Verbs.GET },
-              context,
-            ).map((parameter) => ({ parameter, imports: [] })),
-            context,
-          ),
-        },
+        queryParams: STUB_QUERY_PARAMS,
         props: [
           {
             name: 'params',
