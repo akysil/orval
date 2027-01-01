@@ -175,7 +175,7 @@ const findCycleKeys = (
 };
 
 const cycles: CycleCache = new WeakMap();
-const getCycleKeys = (context: ContextSpec) =>
+export const getCycleKeys = (context: ContextSpec) =>
   findCycleKeys(context, cycles, collectRefs);
 
 const usedAnchors = new WeakMap<object, ReadonlySet<string>>();
