@@ -46,7 +46,7 @@ import {
   canStreamSuccess,
   generateFetchHeader,
   getStreamFormat,
-  withPlainRequestFunctions,
+  withSeparateArguments,
 } from '@orval/fetch';
 import {
   generateZodSections,
@@ -710,7 +710,7 @@ const generateSingleModuleOperation: ClientBuilder = async (
   const { output } = context;
   const [client, schemas] = await Promise.all([
     generateFetchClient(
-      withPlainRequestFunctions(withAcceptHeader(verbOptions, context)),
+      withSeparateArguments(withAcceptHeader(verbOptions, context)),
       options,
       outputClient,
       output,
@@ -1207,7 +1207,7 @@ const generateHttpClientFiles = async (
       };
 
       return generateFetchClient(
-        withPlainRequestFunctions(withAcceptHeader(verbOption, context)),
+        withSeparateArguments(withAcceptHeader(verbOption, context)),
         options,
         output.client,
         output,

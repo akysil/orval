@@ -21,7 +21,7 @@ import {
 } from '@orval/core';
 import fetch, {
   isSharedRuntimeStyle,
-  withPlainRequestFunctions,
+  withSeparateArguments,
 } from '@orval/fetch';
 
 const dependencies: GeneratorDependency[] = [
@@ -226,7 +226,7 @@ export const builder =
         );
       }
       const requestVerb = isFetch
-        ? withPlainRequestFunctions({
+        ? withSeparateArguments({
             ...verb,
             override: {
               ...verb.override,

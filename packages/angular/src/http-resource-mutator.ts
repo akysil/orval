@@ -90,10 +90,5 @@ export const resolveHttpResourceMutators: ClientVerbOptionsResolver = async (
   }
 };
 
-const getSource = ({
-  path,
-  default: isDefault,
-  name,
-  exportName,
-}: GeneratorMutator) =>
-  `${path} ${isDefault ? 'default' : (exportName ?? name)}`;
+const getSource = ({ path, default: isDefault, name }: GeneratorMutator) =>
+  `${path} ${isDefault ? 'default' : name}`;
