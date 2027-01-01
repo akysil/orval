@@ -9982,7 +9982,6 @@ const generateZodRoute = async (
         isZodV4,
         {
           required: true,
-          path: isZodV4 ? undefined : target.ref,
           additionalRequired: [...required],
           constNameRegistry,
           schemaExtension,
