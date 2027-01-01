@@ -1,0 +1,480 @@
+# Written by the open-source factory (npm run prove / review): never part of a PR.
+name: factory-proofs
+on:
+  push:
+    branches: ['factory-checks/**']
+permissions:
+  contents: read
+jobs:
+  proofs:
+    name: ${{ matrix.id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"commit":"ecda2eb14739ab41e79060e5e163db33211addf9","entries":",0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,","id":"base","install":"yes","node":"24","python":""},{"commit":"b819f781524fc85fbdb78f5398c86ab8078abc02","entries":",25,27,29,31,33,","id":"broken1","install":"yes","node":"24","python":""},{"commit":"63910214bdd9cb5292bb79ac74bf8bfad33161c7","entries":",38,40,42,45,47,50,","id":"broken2","install":"yes","node":"24","python":""},{"commit":"6ef12db695faa66cd459cc67adba874a9220ffdc","entries":",51,53,55,57,59,61,63,65,67,","id":"broken3","install":"yes","node":"24","python":""},{"commit":"5bd0353c96617ffc3741e313b089437c3824ab52","entries":",69,72,75,78,81,84,87,90,93,","id":"broken4","install":"yes","node":"24","python":""},{"commit":"4cce37a49a233b3b3b83eb0d7e284854eb6df487","entries":",0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,","id":"branch","install":"yes","node":"24","python":""}]
+    env:
+      FP_BASE_BRANCH: "master"
+      FP_BRANCH: 4cce37a49a233b3b3b83eb0d7e284854eb6df487
+      FP_COMMIT: ${{ matrix.commit }}
+      FP_INSTALL: ${{ matrix.install }}
+      FP_MANIFEST: b7787f0e2d1e226f80b427abd24183454356f5096edc8826392f2a61ed3a420a
+      FP_TIMEOUT: '1800'
+      FP_VERSION: ${{ matrix.id }}
+      NX_DAEMON: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: this version
+        run: |
+          mkdir -p "$RUNNER_TEMP/fc/res" "$RUNNER_TEMP/fc/proofs"
+          git ls-tree -r -z HEAD .factory-proofs/ | while IFS= read -r -d '' row; do
+            meta=${row%%$'\t'*}; path=${row#*$'\t'}; to="$RUNNER_TEMP/fc/proofs/${path#.factory-proofs/}"
+            mkdir -p "$(dirname -- "$to")"
+            git cat-file blob "${meta##* }" > "$to"
+            case $meta in 100755*) chmod +x "$to";; esac
+          done
+          [ "$(sha256sum < "$RUNNER_TEMP/fc/proofs/manifest.json" | cut -d' ' -f1)" = "$FP_MANIFEST" ]
+          git checkout --quiet --detach "$FP_COMMIT"
+          git update-ref "refs/remotes/origin/$FP_BASE_BRANCH" ecda2eb14739ab41e79060e5e163db33211addf9
+          git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$FP_BASE_BRANCH"
+          git config --global user.name "$(git log -1 --format=%an)"
+          git config --global user.email "$(git log -1 --format=%ae)"
+          git fetch --quiet --force --tags https://github.com/orval-labs/orval || echo "upstream's tags could not be fetched"
+          echo "$FP_VERSION: $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')"
+          cat > "$RUNNER_TEMP/fc/setup.sh" <<'FACTORY_EOF'
+          i=$1
+          r="$RUNNER_TEMP/fc/res"
+          echo "$FS_CMD" | base64 -d > "$RUNNER_TEMP/fc/setup-$i.sh"
+          unset FS_CMD
+          bash --noprofile --norc -eo pipefail "$RUNNER_TEMP/fc/setup-$i.sh" 2>&1 | tee "$r/setup-$i.out"
+          c=${PIPESTATUS[0]}
+          echo "$c" > "$r/setup-$i.code"
+          [ "$c" -eq 0 ] || echo "::warning::setup step failed (exit $c)"
+          exit 0
+          FACTORY_EOF
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: package managers
+        run: corepack enable || true
+      - name: "setup 1: Setup Vite+"
+        id: setup0
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 40
+        uses: "voidzero-dev/setup-vp@v1.23.2"
+        with: {"node-version":"22.x","cache":"true"}
+      - name: "setup 2: Setup Bun"
+        id: setup1
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 40
+        uses: "oven-sh/setup-bun@v2"
+      - name: "tracked files as committed (setup before)"
+        if: ${{ !cancelled() }}
+        run: git reset --hard --quiet
+      - name: install
+        if: ${{ !cancelled() }}
+        timeout-minutes: 65
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" install
+      - name: "proof 1: zod"
+        if: ${{ !cancelled() && contains(matrix.entries, ',0,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 0
+      - name: "proof 2: mcp"
+        if: ${{ !cancelled() && contains(matrix.entries, ',1,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 1
+      - name: "proof 3: defaults"
+        if: ${{ !cancelled() && contains(matrix.entries, ',2,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 2
+      - name: "proof 4: modern"
+        if: ${{ !cancelled() && contains(matrix.entries, ',3,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 3
+      - name: "proof 5: C6"
+        if: ${{ !cancelled() && contains(matrix.entries, ',4,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 4
+      - name: "proof 6: C7"
+        if: ${{ !cancelled() && contains(matrix.entries, ',5,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 5
+      - name: "proof 7: C8"
+        if: ${{ !cancelled() && contains(matrix.entries, ',6,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 6
+      - name: "proof 8: C9"
+        if: ${{ !cancelled() && contains(matrix.entries, ',7,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 7
+      - name: "proof 9: C10u"
+        if: ${{ !cancelled() && contains(matrix.entries, ',8,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 8
+      - name: "proof 10: C10a"
+        if: ${{ !cancelled() && contains(matrix.entries, ',9,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 9
+      - name: "proof 11: C11"
+        if: ${{ !cancelled() && contains(matrix.entries, ',10,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 10
+      - name: "proof 12: C11m"
+        if: ${{ !cancelled() && contains(matrix.entries, ',11,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 11
+      - name: "proof 13: C12"
+        if: ${{ !cancelled() && contains(matrix.entries, ',12,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 12
+      - name: "proof 14: C13"
+        if: ${{ !cancelled() && contains(matrix.entries, ',13,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 13
+      - name: "proof 15: C14"
+        if: ${{ !cancelled() && contains(matrix.entries, ',14,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 14
+      - name: "proof 16: C15"
+        if: ${{ !cancelled() && contains(matrix.entries, ',15,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 15
+      - name: "proof 17: nonrecursive"
+        if: ${{ !cancelled() && contains(matrix.entries, ',16,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 16
+      - name: "proof 18: C18ref"
+        if: ${{ !cancelled() && contains(matrix.entries, ',17,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 17
+      - name: "proof 19: C18all"
+        if: ${{ !cancelled() && contains(matrix.entries, ',18,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 18
+      - name: "proof 20: C18union"
+        if: ${{ !cancelled() && contains(matrix.entries, ',19,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 19
+      - name: "proof 21: C18unionref"
+        if: ${{ !cancelled() && contains(matrix.entries, ',20,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 20
+      - name: "proof 22: C19map"
+        if: ${{ !cancelled() && contains(matrix.entries, ',21,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 21
+      - name: "proof 23: C19catch"
+        if: ${{ !cancelled() && contains(matrix.entries, ',22,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 22
+      - name: "proof 24: C19m"
+        if: ${{ !cancelled() && contains(matrix.entries, ',23,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 23
+      - name: "proof 25: C19tuple"
+        if: ${{ !cancelled() && contains(matrix.entries, ',24,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 24
+      - name: "proof 26: C20ref"
+        if: ${{ !cancelled() && contains(matrix.entries, ',25,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 25
+      - name: "proof 27: C20refParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',26,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 26
+      - name: "proof 28: C20array"
+        if: ${{ !cancelled() && contains(matrix.entries, ',27,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 27
+      - name: "proof 29: C20arrayParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',28,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 28
+      - name: "proof 30: C20tuple"
+        if: ${{ !cancelled() && contains(matrix.entries, ',29,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 29
+      - name: "proof 31: C20tupleParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',30,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 30
+      - name: "proof 32: C21strip"
+        if: ${{ !cancelled() && contains(matrix.entries, ',31,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 31
+      - name: "proof 33: C21stripTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',32,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 32
+      - name: "proof 34: C21convert"
+        if: ${{ !cancelled() && contains(matrix.entries, ',33,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 33
+      - name: "proof 35: C21convertTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',34,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 34
+      - name: "proof 36: C22"
+        if: ${{ !cancelled() && contains(matrix.entries, ',35,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 35
+      - name: "proof 37: C22ref"
+        if: ${{ !cancelled() && contains(matrix.entries, ',36,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 36
+      - name: "proof 38: C22m"
+        if: ${{ !cancelled() && contains(matrix.entries, ',37,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 37
+      - name: "proof 39: C23allTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',38,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 38
+      - name: "proof 40: C23allParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',39,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 39
+      - name: "proof 41: C23refTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',40,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 40
+      - name: "proof 42: C23refParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',41,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 41
+      - name: "proof 43: C23countTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',42,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 42
+      - name: "proof 44: C23countParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',43,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 43
+      - name: "proof 45: C24allTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',44,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 44
+      - name: "proof 46: C24allParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',45,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 45
+      - name: "proof 47: C24unionTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',46,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 46
+      - name: "proof 48: C24unionParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',47,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 47
+      - name: "proof 49: C24recTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',48,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 48
+      - name: "proof 50: C24recParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',49,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 49
+      - name: "proof 51: descParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',50,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 50
+      - name: "proof 52: C23RefTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',51,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 51
+      - name: "proof 53: C23RefParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',52,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 52
+      - name: "proof 54: C23AllTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',53,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 53
+      - name: "proof 55: C23AllParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',54,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 54
+      - name: "proof 56: C23AnyTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',55,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 55
+      - name: "proof 57: C23AnyParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',56,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 56
+      - name: "proof 58: C23OneTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',57,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 57
+      - name: "proof 59: C23OneParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',58,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 58
+      - name: "proof 60: C23NullableTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',59,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 59
+      - name: "proof 61: C23NullableParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',60,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 60
+      - name: "proof 62: C23OneNullTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',61,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 61
+      - name: "proof 63: C23OneNullParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',62,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 62
+      - name: "proof 64: C23RequiredTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',63,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 63
+      - name: "proof 65: C23RequiredParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',64,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 64
+      - name: "proof 66: C23RequiredOneTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',65,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 65
+      - name: "proof 67: C23RequiredOneParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',66,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 66
+      - name: "proof 68: C23SplitTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',67,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 67
+      - name: "proof 69: C23SplitParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',68,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 68
+      - name: "proof 70: C23StringAnyTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',69,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 69
+      - name: "proof 71: C23StringAnyParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',70,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 70
+      - name: "proof 72: C23StringAnySupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',71,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 71
+      - name: "proof 73: C23StringOneTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',72,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 72
+      - name: "proof 74: C23StringOneParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',73,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 73
+      - name: "proof 75: C23StringOneSupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',74,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 74
+      - name: "proof 76: C23WrappedTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',75,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 75
+      - name: "proof 77: C23WrappedParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',76,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 76
+      - name: "proof 78: C23WrappedSupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',77,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 77
+      - name: "proof 79: C23RequiredStringAnyTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',78,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 78
+      - name: "proof 80: C23RequiredStringAnyParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',79,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 79
+      - name: "proof 81: C23RequiredStringAnySupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',80,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 80
+      - name: "proof 82: C23RequiredStringOneTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',81,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 81
+      - name: "proof 83: C23RequiredStringOneParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',82,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 82
+      - name: "proof 84: C23RequiredStringOneSupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',83,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 83
+      - name: "proof 85: C23RequiredWrappedTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',84,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 84
+      - name: "proof 86: C23RequiredWrappedParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',85,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 85
+      - name: "proof 87: C23RequiredWrappedSupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',86,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 86
+      - name: "proof 88: C25RequiredTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',87,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 87
+      - name: "proof 89: C25RequiredParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',88,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 88
+      - name: "proof 90: C25RequiredSupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',89,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 89
+      - name: "proof 91: C25OptionalTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',90,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 90
+      - name: "proof 92: C25OptionalParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',91,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 91
+      - name: "proof 93: C25OptionalSupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',92,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 92
+      - name: "proof 94: C25FormatTypes"
+        if: ${{ !cancelled() && contains(matrix.entries, ',93,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 93
+      - name: "proof 95: C25FormatParse"
+        if: ${{ !cancelled() && contains(matrix.entries, ',94,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 94
+      - name: "proof 96: C25FormatSupply"
+        if: ${{ !cancelled() && contains(matrix.entries, ',95,') }}
+        timeout-minutes: 35
+        run: bash "$RUNNER_TEMP/fc/proofs/run.sh" 95
+      - name: results
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/fc/res"
+          [ "${{ steps.setup0.outcome }}" = success ] && echo 0 > "$RUNNER_TEMP/fc/res/setup-0.code" || echo 1 > "$RUNNER_TEMP/fc/res/setup-0.code"
+          [ "${{ steps.setup1.outcome }}" = success ] && echo 0 > "$RUNNER_TEMP/fc/res/setup-1.code" || echo 1 > "$RUNNER_TEMP/fc/res/setup-1.code"
+          ls -la "$RUNNER_TEMP/fc/res"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proofs-${{ matrix.id }}
+          path: ${{ runner.temp }}/fc/res
+          retention-days: 7

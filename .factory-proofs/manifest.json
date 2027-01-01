@@ -1,0 +1,1190 @@
+{
+  "attempt": 7,
+  "by": "review 13",
+  "entries": [
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs zod",
+      "kind": "bug",
+      "name": "zod",
+      "variants": [
+        "C1"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs mcp",
+      "kind": "bug",
+      "name": "mcp",
+      "variants": [
+        "C2"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs defaults",
+      "kind": "bug",
+      "name": "defaults",
+      "variants": [
+        "C3"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs modern",
+      "kind": "keeps-working",
+      "name": "modern",
+      "variants": [
+        "C4",
+        "C5"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C6",
+      "kind": "bug",
+      "name": "C6",
+      "variants": [
+        "C6"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C7",
+      "kind": "bug",
+      "name": "C7",
+      "variants": [
+        "C7"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C8",
+      "kind": "bug",
+      "name": "C8",
+      "variants": [
+        "C8"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C9",
+      "kind": "bug",
+      "name": "C9",
+      "variants": [
+        "C9"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C10u",
+      "kind": "bug",
+      "name": "C10u",
+      "variants": [
+        "C10"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C10a",
+      "kind": "bug",
+      "name": "C10a",
+      "variants": [
+        "C10"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C11",
+      "kind": "bug",
+      "name": "C11",
+      "variants": [
+        "C11"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C11m",
+      "kind": "bug",
+      "name": "C11m",
+      "variants": [
+        "C11"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C12",
+      "kind": "bug",
+      "name": "C12",
+      "variants": [
+        "C12"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C13",
+      "kind": "bug",
+      "name": "C13",
+      "variants": [
+        "C13"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C14",
+      "kind": "bug",
+      "name": "C14",
+      "variants": [
+        "C14"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C15",
+      "kind": "keeps-working",
+      "name": "C15",
+      "variants": [
+        "C15"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs plain",
+      "kind": "keeps-working",
+      "name": "nonrecursive",
+      "variants": [
+        "C17"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C18ref",
+      "kind": "bug",
+      "name": "C18ref",
+      "variants": [
+        "C18"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C18all",
+      "kind": "bug",
+      "name": "C18all",
+      "variants": [
+        "C18"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C18union",
+      "kind": "bug",
+      "name": "C18union",
+      "variants": [
+        "C18"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C18unionref",
+      "kind": "bug",
+      "name": "C18unionref",
+      "variants": [
+        "C18"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C19map",
+      "kind": "bug",
+      "name": "C19map",
+      "variants": [
+        "C19"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C19catch",
+      "kind": "bug",
+      "name": "C19catch",
+      "variants": [
+        "C19"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C19m",
+      "kind": "bug",
+      "name": "C19m",
+      "variants": [
+        "C19"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C19tuple",
+      "kind": "keeps-working",
+      "name": "C19tuple",
+      "variants": [
+        "C19"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "250e9d3e34971609be28dca166ed33b0393ee074"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C20ref",
+      "kind": "keeps-working",
+      "name": "C20ref",
+      "variants": [
+        "C20"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C20ref extra",
+      "kind": "bug",
+      "name": "C20refParse",
+      "variants": [
+        "C20"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "250e9d3e34971609be28dca166ed33b0393ee074"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C20array",
+      "kind": "keeps-working",
+      "name": "C20array",
+      "variants": [
+        "C20"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C20array extra",
+      "kind": "bug",
+      "name": "C20arrayParse",
+      "variants": [
+        "C20"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "250e9d3e34971609be28dca166ed33b0393ee074"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C20tuple",
+      "kind": "keeps-working",
+      "name": "C20tuple",
+      "variants": [
+        "C20"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C20tuple extra",
+      "kind": "bug",
+      "name": "C20tupleParse",
+      "variants": [
+        "C20"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "250e9d3e34971609be28dca166ed33b0393ee074"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C21strip",
+      "kind": "keeps-working",
+      "name": "C21strip",
+      "variants": [
+        "C21"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C21strip extra",
+      "kind": "bug",
+      "name": "C21stripTypes",
+      "variants": [
+        "C21"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "250e9d3e34971609be28dca166ed33b0393ee074"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C21convert",
+      "kind": "keeps-working",
+      "name": "C21convert",
+      "variants": [
+        "C21"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C21convert extra",
+      "kind": "bug",
+      "name": "C21convertTypes",
+      "variants": [
+        "C21"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C22",
+      "kind": "bug",
+      "name": "C22",
+      "variants": [
+        "C22"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C22ref",
+      "kind": "bug",
+      "name": "C22ref",
+      "variants": [
+        "C22"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C22m",
+      "kind": "bug",
+      "name": "C22m",
+      "variants": [
+        "C22"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "b86e5cff254116ce9588b671cc86dae5fb69d7e0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23all types",
+      "kind": "keeps-working",
+      "name": "C23allTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23all parse",
+      "kind": "bug",
+      "name": "C23allParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "b86e5cff254116ce9588b671cc86dae5fb69d7e0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23ref types",
+      "kind": "keeps-working",
+      "name": "C23refTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23ref parse",
+      "kind": "bug",
+      "name": "C23refParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "b86e5cff254116ce9588b671cc86dae5fb69d7e0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23count types",
+      "kind": "keeps-working",
+      "name": "C23countTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23count parse",
+      "kind": "bug",
+      "name": "C23countParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C24all types",
+      "kind": "bug",
+      "name": "C24allTypes",
+      "variants": [
+        "C24"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "b86e5cff254116ce9588b671cc86dae5fb69d7e0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C24all parse",
+      "kind": "keeps-working",
+      "name": "C24allParse",
+      "variants": [
+        "C24"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C24union types",
+      "kind": "bug",
+      "name": "C24unionTypes",
+      "variants": [
+        "C24"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "b86e5cff254116ce9588b671cc86dae5fb69d7e0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C24union parse",
+      "kind": "keeps-working",
+      "name": "C24unionParse",
+      "variants": [
+        "C24"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C24rec types",
+      "kind": "bug",
+      "name": "C24recTypes",
+      "variants": [
+        "C24"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C24rec parse",
+      "kind": "bug",
+      "name": "C24recParse",
+      "variants": [
+        "C24"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "b86e5cff254116ce9588b671cc86dae5fb69d7e0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs desc parse",
+      "kind": "keeps-working",
+      "name": "descParse",
+      "variants": [
+        "C1"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Ref types",
+      "kind": "keeps-working",
+      "name": "C23RefTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Ref parse",
+      "kind": "bug",
+      "name": "C23RefParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23All types",
+      "kind": "keeps-working",
+      "name": "C23AllTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23All parse",
+      "kind": "bug",
+      "name": "C23AllParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Any types",
+      "kind": "keeps-working",
+      "name": "C23AnyTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Any parse",
+      "kind": "bug",
+      "name": "C23AnyParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23One types",
+      "kind": "keeps-working",
+      "name": "C23OneTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23One parse",
+      "kind": "bug",
+      "name": "C23OneParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Nullable types",
+      "kind": "keeps-working",
+      "name": "C23NullableTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Nullable parse",
+      "kind": "bug",
+      "name": "C23NullableParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23OneNull types",
+      "kind": "keeps-working",
+      "name": "C23OneNullTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23OneNull parse",
+      "kind": "bug",
+      "name": "C23OneNullParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Required types",
+      "kind": "keeps-working",
+      "name": "C23RequiredTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Required parse",
+      "kind": "bug",
+      "name": "C23RequiredParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredOne types",
+      "kind": "keeps-working",
+      "name": "C23RequiredOneTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredOne parse",
+      "kind": "bug",
+      "name": "C23RequiredOneParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "84afc1b5dfc55afc2a0ee1d6496e304612386bc0"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Split types",
+      "kind": "keeps-working",
+      "name": "C23SplitTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Split parse",
+      "kind": "bug",
+      "name": "C23SplitParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23StringAny types",
+      "kind": "keeps-working",
+      "name": "C23StringAnyTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23StringAny parse",
+      "kind": "bug",
+      "name": "C23StringAnyParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23StringAny supply",
+      "kind": "keeps-working",
+      "name": "C23StringAnySupply",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23StringOne types",
+      "kind": "keeps-working",
+      "name": "C23StringOneTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23StringOne parse",
+      "kind": "bug",
+      "name": "C23StringOneParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23StringOne supply",
+      "kind": "keeps-working",
+      "name": "C23StringOneSupply",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Wrapped types",
+      "kind": "keeps-working",
+      "name": "C23WrappedTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Wrapped parse",
+      "kind": "bug",
+      "name": "C23WrappedParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23Wrapped supply",
+      "kind": "keeps-working",
+      "name": "C23WrappedSupply",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredStringAny types",
+      "kind": "keeps-working",
+      "name": "C23RequiredStringAnyTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredStringAny parse",
+      "kind": "bug",
+      "name": "C23RequiredStringAnyParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredStringAny supply",
+      "kind": "keeps-working",
+      "name": "C23RequiredStringAnySupply",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredStringOne types",
+      "kind": "keeps-working",
+      "name": "C23RequiredStringOneTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredStringOne parse",
+      "kind": "bug",
+      "name": "C23RequiredStringOneParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredStringOne supply",
+      "kind": "keeps-working",
+      "name": "C23RequiredStringOneSupply",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredWrapped types",
+      "kind": "keeps-working",
+      "name": "C23RequiredWrappedTypes",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredWrapped parse",
+      "kind": "bug",
+      "name": "C23RequiredWrappedParse",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C23RequiredWrapped supply",
+      "kind": "keeps-working",
+      "name": "C23RequiredWrappedSupply",
+      "variants": [
+        "C23"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25Required types",
+      "kind": "keeps-working",
+      "name": "C25RequiredTypes",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25Required parse",
+      "kind": "bug",
+      "name": "C25RequiredParse",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25RequiredSupply supply",
+      "kind": "keeps-working",
+      "name": "C25RequiredSupply",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25Optional types",
+      "kind": "keeps-working",
+      "name": "C25OptionalTypes",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25Optional parse",
+      "kind": "bug",
+      "name": "C25OptionalParse",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25OptionalSupply supply",
+      "kind": "keeps-working",
+      "name": "C25OptionalSupply",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "brokenAt": {
+        "commit": "1c8b34c85c60373676b706befcc081de8ef36d41"
+      },
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25Format types",
+      "kind": "keeps-working",
+      "name": "C25FormatTypes",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25Format parse",
+      "kind": "bug",
+      "name": "C25FormatParse",
+      "variants": [
+        "C25"
+      ]
+    },
+    {
+      "command": "npx vp run -w build:release && node recursive-check.mjs C25FormatSupply supply",
+      "kind": "keeps-working",
+      "name": "C25FormatSupply",
+      "variants": [
+        "C25"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "executable": false,
+      "path": "files/golden-Node-zod-4-classic.txt",
+      "sha256": "759a7e7478a6cfb24966552be23ee90083018562f444c949909c85c3235c7952"
+    },
+    {
+      "executable": false,
+      "path": "files/golden-Node-zod-4-mini.txt",
+      "sha256": "951ce797f3104656e8328e100dd37e04a937a77ad627eeb1d5980cdebfc38c51"
+    },
+    {
+      "executable": false,
+      "path": "files/golden-Rec-zod-4-classic.txt",
+      "sha256": "88ac404622bc7ce5a821ba26c238b5d407b7234f5b2b1efae71a627113205939"
+    },
+    {
+      "executable": false,
+      "path": "files/golden-Rec-zod-4-mini.txt",
+      "sha256": "69b3648d804dc173c3795afc5f008ec0961e086df24cac4a579ec84f502124f9"
+    },
+    {
+      "executable": false,
+      "path": "files/recursive-check.mjs",
+      "sha256": "c887ad83431aa2f3b375f866d91c11a4a4d55322db714a23a63140ec80cd53c0"
+    }
+  ],
+  "install": "vp install && vp run prepare",
+  "plan": {
+    "base": "ecda2eb14739ab41e79060e5e163db33211addf9",
+    "machines": [
+      {
+        "commit": "ecda2eb14739ab41e79060e5e163db33211addf9",
+        "entries": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95
+        ],
+        "id": "base",
+        "install": true,
+        "node": "24",
+        "python": ""
+      },
+      {
+        "commit": "b819f781524fc85fbdb78f5398c86ab8078abc02",
+        "entries": [
+          25,
+          27,
+          29,
+          31,
+          33
+        ],
+        "id": "broken1",
+        "install": true,
+        "node": "24",
+        "python": ""
+      },
+      {
+        "commit": "63910214bdd9cb5292bb79ac74bf8bfad33161c7",
+        "entries": [
+          38,
+          40,
+          42,
+          45,
+          47,
+          50
+        ],
+        "id": "broken2",
+        "install": true,
+        "node": "24",
+        "python": ""
+      },
+      {
+        "commit": "6ef12db695faa66cd459cc67adba874a9220ffdc",
+        "entries": [
+          51,
+          53,
+          55,
+          57,
+          59,
+          61,
+          63,
+          65,
+          67
+        ],
+        "id": "broken3",
+        "install": true,
+        "node": "24",
+        "python": ""
+      },
+      {
+        "commit": "5bd0353c96617ffc3741e313b089437c3824ab52",
+        "entries": [
+          69,
+          72,
+          75,
+          78,
+          81,
+          84,
+          87,
+          90,
+          93
+        ],
+        "id": "broken4",
+        "install": true,
+        "node": "24",
+        "python": ""
+      },
+      {
+        "commit": "4cce37a49a233b3b3b83eb0d7e284854eb6df487",
+        "entries": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82,
+          83,
+          84,
+          85,
+          86,
+          87,
+          88,
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95
+        ],
+        "id": "branch",
+        "install": true,
+        "node": "24",
+        "python": ""
+      }
+    ]
+  },
+  "setup": {
+    "runsOn": "ubuntu-latest",
+    "steps": [
+      {
+        "name": "Setup Vite+",
+        "uses": "voidzero-dev/setup-vp@v1.23.2",
+        "when": "before",
+        "with": {
+          "cache": "true",
+          "node-version": "22.x"
+        }
+      },
+      {
+        "name": "Setup Bun",
+        "uses": "oven-sh/setup-bun@v2",
+        "when": "before"
+      }
+    ]
+  },
+  "timeoutMinutes": 30
+}
