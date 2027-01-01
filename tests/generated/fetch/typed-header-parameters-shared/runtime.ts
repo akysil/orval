@@ -43,27 +43,6 @@ export interface SseOptions {
 
 export type SseCallOptions = CallOptions & SseOptions;
 
-// `true` changes the return type, so then the flag has to be there.
-export type ResultCallOptions<ThrowOnError extends boolean = boolean> =
-  CallOptions & { throwOnError?: ThrowOnError } & ([ThrowOnError] extends [true]
-      ? { throwOnError: ThrowOnError }
-      : unknown);
-
-export type ResultError<Info = unknown> = Error & {
-  status?: number;
-  info?: Info;
-};
-
-export type ResultOf<
-  Data,
-  Info = unknown,
-  ThrowOnError extends boolean = false,
-> = ThrowOnError extends true
-  ? Data
-  :
-      | { data: Data; error: undefined }
-      | { data: undefined; error: ResultError<Info> };
-
 export interface ExecuteArgs<Options extends object = CallOptions> {
   url: string;
   method: HttpMethod;
@@ -105,7 +84,6 @@ export interface ExecuteArgs<Options extends object = CallOptions> {
   errorResponses?: ErrorResponseMeta[];
   security?: SecurityRequirement[];
   errorResponseType?: 'text' | 'auto';
-  emptyBodyAsUndefined?: boolean;
   options?: Options & CallOptions;
 }
 
@@ -218,10 +196,6 @@ export interface QueryMeta {
   flattenObject?: string[];
   commaObject?: string[];
   json?: string[];
-  /** Parameters whose dates are sent as `YYYY-MM-DD`. */
-  dateOnly?: string[];
-  /** The same for the properties of an object parameter. */
-  dateOnlyProperties?: [parameter: string, properties: string[]][];
 }
 
 const stringifyJson = (value: unknown) =>
@@ -229,15 +203,11 @@ const stringifyJson = (value: unknown) =>
     typeof v === 'bigint' ? globalThis.Number(v) : v,
   );
 
-const stringifyValue = (value: unknown, isDay?: boolean): string =>
+const stringifyValue = (value: unknown) =>
   value instanceof Date
-    ? isDay
-      ? value.toISOString().slice(0, 10)
-      : value.toISOString()
+    ? value.toISOString()
     : Array.isArray(value)
-      ? value
-          .map((v) => (v instanceof Date ? stringifyValue(v, isDay) : v))
-          .join(',')
+      ? value.join(',')
       : typeof value === 'string' ||
           typeof value === 'number' ||
           typeof value === 'boolean' ||
@@ -251,12 +221,8 @@ export const serializeQuery = (
 ): string => {
   const normalizedParams = new URLSearchParams();
   const encodedEntries: string[] = [];
-  const dateOnlyProperties = new Map(meta.dateOnlyProperties);
 
   Object.entries(params || {}).forEach(([key, value]) => {
-    const isDay = meta.dateOnly?.includes(key);
-    const isDayProperty = (name: string) =>
-      dateOnlyProperties.get(key)?.includes(name);
     if (typeof value === 'object' && meta.json?.includes(key)) {
       normalizedParams.append(key, stringifyJson(value));
       return;
@@ -273,7 +239,7 @@ export const serializeQuery = (
           encodeURIComponent(key) +
             '=' +
             value
-              .map((v) => encodeURIComponent(stringifyValue(v, isDay)))
+              .map((v) => encodeURIComponent(stringifyValue(v)))
               .join(delimiter),
         );
         return;
@@ -282,16 +248,11 @@ export const serializeQuery = (
         meta.explode?.includes(key) || meta.repeat?.includes(key);
       if (repeated || meta.brackets?.includes(key)) {
         const name = repeated ? key : key + '[]';
-        value.forEach((v) =>
-          normalizedParams.append(name, stringifyValue(v, isDay)),
-        );
+        value.forEach((v) => normalizedParams.append(name, stringifyValue(v)));
         return;
       }
       if (meta.comma?.includes(key)) {
-        normalizedParams.append(
-          key,
-          value.map((v) => stringifyValue(v, isDay)).join(','),
-        );
+        normalizedParams.append(key, value.map(stringifyValue).join(','));
         return;
       }
     } else if (
@@ -304,7 +265,7 @@ export const serializeQuery = (
       Object.entries(value).forEach(([subKey, subValue]) => {
         const items = (Array.isArray(subValue) ? subValue : [subValue])
           .filter((v) => v !== undefined)
-          .map((v) => stringifyValue(v, isDayProperty(subKey)));
+          .map(stringifyValue);
         if (meta.flattenObject?.includes(key)) {
           items.forEach((item) => normalizedParams.append(subKey, item));
         } else if (items.length > 0) {
@@ -327,9 +288,7 @@ export const serializeQuery = (
               '[' +
               encodeURIComponent(subKey) +
               ']=' +
-              encodeURIComponent(
-                stringifyValue(subValue, isDayProperty(subKey)),
-              ),
+              encodeURIComponent(stringifyValue(subValue)),
           );
         }
       });
@@ -337,7 +296,7 @@ export const serializeQuery = (
     }
 
     if (value !== undefined) {
-      normalizedParams.append(key, stringifyValue(value, isDay));
+      normalizedParams.append(key, stringifyValue(value));
     }
   });
 
@@ -1117,7 +1076,6 @@ const decodeResponseBody = async (
     reviver,
     deserializeResponseDates,
     validateResponse,
-    emptyBodyAsUndefined,
   }: ExecuteArgs,
   parse: (
     body: string,
@@ -1136,15 +1094,12 @@ const decodeResponseBody = async (
   };
 
   const noContent = [204, 205, 304].includes(res.status);
-  if (noContent && emptyBodyAsUndefined) return undefined;
-  const empty =
-    emptyBodyAsUndefined || responseType === 'void' ? undefined : {};
   if (responseType === 'blob') {
     if (noContent)
       return noContentStatuses?.includes(res.status) ? undefined : null;
     if (!isJsonResponse?.(res)) return await res.blob();
     const body = await res.text();
-    const data = body ? parseJson(body) : empty;
+    const data = body ? parseJson(body) : {};
     return validateResponse && (body || res.ok)
       ? validateResponse(data, res.status)
       : data;
@@ -1155,6 +1110,7 @@ const decodeResponseBody = async (
   if (responseType === 'text') return body !== null ? body : '';
 
   if (responseType === 'auto' || responseType === 'void' || validateResponse) {
+    const empty = responseType === 'void' ? undefined : {};
     const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
     if (
       !contentType.includes('json') ||
@@ -1176,7 +1132,7 @@ const decodeResponseBody = async (
       : data;
   }
 
-  return body ? parseJson(body) : empty;
+  return body ? parseJson(body) : {};
 };
 
 export const prepareRequest = <Options extends object = CallOptions>(
@@ -1444,46 +1400,4 @@ export const execute = async <R>(
 
   const data = await decodeResponseBody(res, args);
   return (args.returnData ? data : { data, status: res.status, headers }) as R;
-};
-
-export const executeResult = async <
-  Data,
-  Info = unknown,
-  ThrowOnError extends boolean = false,
->(
-  getArgs: () => ExecuteArgs<ResultCallOptions>,
-  throwOnError?: ThrowOnError,
-): Promise<ResultOf<Data, Info, ThrowOnError>> => {
-  try {
-    const args = getArgs();
-    const { throwOnError: _throwOnError, ...options } = args.options ?? {};
-    const data = await execute<Data>({
-      ...args,
-      options,
-      emptyBodyAsUndefined: true,
-    });
-    return (throwOnError ? data : { data, error: undefined }) as ResultOf<
-      Data,
-      Info,
-      ThrowOnError
-    >;
-  } catch (cause) {
-    if (throwOnError) throw cause;
-    const { name, message } = (cause ?? {}) as {
-      name?: unknown;
-      message?: unknown;
-    };
-    const error =
-      typeof name === 'string' && typeof message === 'string'
-        ? cause
-        : Object.assign(
-            new globalThis.Error(
-              [cause, message].find(
-                (text): text is string => typeof text === 'string',
-              ) ?? 'Request failed',
-            ),
-            { cause },
-          );
-    return { data: undefined, error } as ResultOf<Data, Info, ThrowOnError>;
-  }
 };

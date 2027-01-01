@@ -65,26 +65,19 @@ const getBinding = (key: string, prop: GetterProp, params: GetterParams) => {
 };
 
 /**
- * For a client that calls the request functions itself: it passes the arguments
- * one after another and needs a failed call to throw, so `useSingleArgument` and
- * `returnErrors` are turned off.
+ * Turns `useSingleArgument` off for a client that calls the request functions
+ * itself, as it passes the arguments one after another.
  */
-export const withPlainRequestFunctions = (
+export const withSeparateArguments = (
   verbOptions: GeneratorVerbOptions,
 ): GeneratorVerbOptions => {
   const { override } = verbOptions;
-  if (!override.fetch.useSingleArgument && !override.fetch.returnErrors) {
-    return verbOptions;
-  }
+  if (!override.fetch.useSingleArgument) return verbOptions;
   return {
     ...verbOptions,
     override: {
       ...override,
-      fetch: {
-        ...override.fetch,
-        useSingleArgument: false,
-        returnErrors: false,
-      },
+      fetch: { ...override.fetch, useSingleArgument: false },
     },
   };
 };

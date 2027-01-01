@@ -25,6 +25,9 @@ import {
   type GeneratorOptions,
   type GeneratorVerbOptions,
   getAtPath,
+  getComponentKey,
+  getComponentSchema,
+  getRef,
   getModuleIdentifiers,
   getDynamicAnchorName,
   getCustomFormatType,
@@ -93,6 +96,7 @@ import { getRefinementImports } from './callable-serializer';
 import {
   type CircularRef,
   getCircularRef,
+  getCycleKeys,
   isCircularRefKey,
   keepCircularRef,
   resolveCircularRef,
@@ -449,32 +453,6 @@ function needsInlineDefault(
 
   return false;
 }
-
-/** Whether a schema reaches a circular ref through its nested sub-schemas. */
-const holdsCircularRef = (
-  schema: unknown,
-  seen = new Set<object>(),
-): boolean => {
-  if (!isObject(schema) || seen.has(schema)) return false;
-  if (getCircularRef(schema)) return true;
-  seen.add(schema);
-  const list = (value: unknown): unknown[] =>
-    Array.isArray(value) ? (value as unknown[]) : [];
-  const children: unknown[] = [
-    schema.items,
-    schema.additionalProperties,
-    ...list(schema.prefixItems),
-    ...list(schema.allOf),
-    ...list(schema.oneOf),
-    ...list(schema.anyOf),
-    ...(isObject(schema.properties) ? Object.values(schema.properties) : []),
-  ];
-  return children.some((child) => holdsCircularRef(child, seen));
-};
-
-/** Whether a default is an object or an array with a value in it. */
-const isFilledDefault = (value: unknown): boolean =>
-  (isObject(value) || Array.isArray(value)) && Object.keys(value).length > 0;
 
 type DirectionalFlag = 'readOnly' | 'writeOnly';
 
@@ -1312,143 +1290,6 @@ const canBeUnionMember = (
   );
 };
 
-const getSchemaNodeKey = (node: Record<string, unknown>): unknown =>
-  getCircularRef(node)?.key ??
-  (typeof node.$ref === 'string'
-    ? node.$ref
-    : isDynamicReference(node)
-      ? node.$dynamicRef
-      : node);
-
-/**
- * Collects declared property names and whether additional keys are explicitly
- * allowed across a schema and its reachable composition members.
- */
-const collectReachableObjectKeys = (
-  node: unknown,
-  context: ContextSpec,
-  declaredKeys = new Set<string>(),
-  seen = new Set<unknown>(),
-): { declaredKeys: Set<string>; hasAdditionalProperties: boolean } => {
-  if (!isObject(node)) {
-    return { declaredKeys, hasAdditionalProperties: false };
-  }
-  const key = getSchemaNodeKey(node);
-  if (seen.has(key)) {
-    return { declaredKeys, hasAdditionalProperties: false };
-  }
-  seen.add(key);
-
-  const schema = resolveDefaultSchema(node, context);
-  if (!schema) {
-    return { declaredKeys, hasAdditionalProperties: false };
-  }
-
-  let hasAdditionalProperties =
-    schema.additionalProperties !== undefined &&
-    schema.additionalProperties !== false;
-
-  if (isObject(schema.properties)) {
-    for (const propKey of Object.keys(schema.properties)) {
-      declaredKeys.add(propKey);
-    }
-  }
-
-  for (const composition of ['allOf', 'oneOf', 'anyOf'] as const) {
-    const members = schema[composition];
-    if (!Array.isArray(members)) continue;
-    for (const member of members) {
-      const result = collectReachableObjectKeys(
-        member,
-        context,
-        declaredKeys,
-        seen,
-      );
-      if (result.hasAdditionalProperties) hasAdditionalProperties = true;
-    }
-  }
-
-  return { declaredKeys, hasAdditionalProperties };
-};
-
-const collectUnionMembers = (
-  members: readonly unknown[],
-  context: ContextSpec,
-  seen = new Set<unknown>(),
-): { raw: unknown; resolved: OpenApiNonBooleanSchemaObject | undefined }[] => {
-  const result: {
-    raw: unknown;
-    resolved: OpenApiNonBooleanSchemaObject | undefined;
-  }[] = [];
-  for (const raw of members) {
-    if (isObject(raw)) {
-      const key = getSchemaNodeKey(raw);
-      if (seen.has(key)) continue;
-      seen.add(key);
-    }
-    const resolved = resolveDefaultSchema(raw, context);
-    const nested = resolved?.oneOf ?? resolved?.anyOf;
-    if (resolved && Array.isArray(nested)) {
-      // The properties beside the nested union apply to each of its members.
-      const { type, properties, required, allOf, additionalProperties } =
-        resolved;
-      const siblings =
-        isObject(properties) || allOf || isObject(additionalProperties)
-          ? { type, properties, required, allOf, additionalProperties }
-          : undefined;
-      for (const member of collectUnionMembers(nested, context, seen)) {
-        if (!siblings || !isObject(member.raw)) {
-          result.push(member);
-          continue;
-        }
-        // `canBeUnionMember` reads the type of the member itself.
-        // The formatter reads the catchall of the member itself too.
-        const merged = {
-          type: member.resolved?.type ?? type,
-          allOf: [siblings, member.raw],
-          additionalProperties:
-            member.resolved?.additionalProperties ?? additionalProperties,
-        } as OpenApiNonBooleanSchemaObject;
-        result.push({ raw: merged, resolved: merged });
-      }
-    } else {
-      result.push({ raw, resolved });
-    }
-  }
-  return result;
-};
-
-/**
- * Finds the layer describing tuple `prefixItems` or array `items`, walking
- * through `allOf` wrappers. Tracks raw nodes and ref keys before resolving so
- * cyclic `allOf` schemas terminate, and prefers `prefixItems` across all
- * members regardless of order.
- */
-const findArrayLayer = (
-  node: unknown,
-  context: ContextSpec,
-  seen = new Set<unknown>(),
-): OpenApiNonBooleanSchemaObject | undefined => {
-  if (!isObject(node)) return undefined;
-  const key = getSchemaNodeKey(node);
-  if (seen.has(key)) return undefined;
-  seen.add(key);
-
-  const schema = resolveDefaultSchema(node, context);
-  if (!schema) return undefined;
-  if (schema.prefixItems) return schema;
-
-  let fallback = schema.items !== undefined ? schema : undefined;
-  if (schema.allOf) {
-    for (const member of schema.allOf) {
-      const found = findArrayLayer(member, context, seen);
-      if (found?.prefixItems) return found;
-      if (found && !fallback) fallback = found;
-    }
-  }
-  return fallback;
-};
-
 // Whether the schema or a member of its compositions is a `bigint`.
 const canBeBigInt = (
   node: unknown,
@@ -1469,14 +1310,8 @@ const canBeBigInt = (
 /**
  * Writes a default with its date strings as `Date`s, which is what `zod.date()`
  * takes, and with `renamesKeys` its keys as the model names them. A default
- * that Zod parses, as `.prefault()` and all of Zod 3 do, keeps its keys.
- *
- * `isChanged` tells whether either changed the default. `hasTuple` tells whether
- * it sets a tuple, which widens to an array in a named const, or a value of
- * which the schema is not known.
- *
- * With `isOpen` each non-empty object has a spread. An inline default can then
- * set a key that the schema does not declare, and its tuples keep their type.
+ * that Zod parses, as `.prefault()` and all of Zod 3 do, keeps its keys. Returns
+ * `undefined` when neither changes the default.
  */
 const formatModelDefault = (
   defaultValue: unknown,
@@ -1484,54 +1319,26 @@ const formatModelDefault = (
   name: string,
   context: ContextSpec,
   renamesKeys = false,
-  isOpen = false,
   // Also count the numbers that the model types as a `bigint`.
   countsBigInts = false,
-): { literal: string; isChanged: boolean; hasTuple: boolean } => {
+): string | undefined => {
   let changes = 0;
-  let hasTuple = false;
 
   const format = (value: unknown, node: unknown): string => {
     const container = resolveDefaultSchema(node, context);
     // A union only says how to read the value when a single member fits it.
-    const rawMembers = container?.oneOf ?? container?.anyOf;
-    const matchedMembers = rawMembers
-      ? collectUnionMembers(
-          rawMembers,
-          context,
-          isObject(node)
-            ? new Set<unknown>([getSchemaNodeKey(node)])
-            : new Set(),
-        ).filter(({ resolved }) =>
-          canBeUnionMember(value, resolved, name, context),
-        )
-      : undefined;
-    const schema =
-      matchedMembers?.length === 1 ? matchedMembers[0].resolved : container;
-    const arrayLayer = Array.isArray(value)
-      ? findArrayLayer(
-          matchedMembers?.length === 1 ? matchedMembers[0].raw : node,
-          context,
-        )
-      : undefined;
-    if (
-      isFilledDefault(value) &&
-      isObject(node) &&
-      (arrayLayer?.prefixItems ||
-        schema?.prefixItems ||
-        Object.keys(schema ?? {}).length === 0 ||
-        (matchedMembers && matchedMembers.length !== 1))
-    ) {
-      hasTuple = true;
-    }
+    const members = (container?.oneOf ?? container?.anyOf)
+      ?.map((member) => resolveDefaultSchema(member, context))
+      .filter((member) => canBeUnionMember(value, member, name, context));
+    const schema = members?.length === 1 ? members[0] : container;
     // Zod tries every member that fits, so any of them can decode the value.
     if (
       countsBigInts &&
-      matchedMembers &&
-      matchedMembers.length > 1 &&
+      members &&
+      members.length > 1 &&
       (isObject(value) || Array.isArray(value))
     ) {
-      for (const { raw } of matchedMembers) format(value, raw);
+      for (const member of members) format(value, member);
     }
 
     if (isString(value)) {
@@ -1547,10 +1354,9 @@ const formatModelDefault = (
       }
       return `${value} as const`;
     }
-    if (isBoolean(value)) return `${value} as const`;
     if (Array.isArray(value)) {
-      const prefixItems = (arrayLayer?.prefixItems ?? []) as unknown[];
-      return `[${value.map((item, index) => format(item, prefixItems[index] ?? arrayLayer?.items)).join(', ')}]`;
+      const prefixItems = (schema?.prefixItems ?? []) as unknown[];
+      return `[${value.map((item, index) => format(item, prefixItems[index] ?? schema?.items)).join(', ')}]`;
     }
     if (isObject(value)) {
       // The properties beside a union apply along with those of the member.
@@ -1561,8 +1367,7 @@ const formatModelDefault = (
       const renames = [schema, container].map((level) =>
         renamesKeys && level ? getModelRenames(level, context) : undefined,
       );
-      const rawEntries = Object.entries(value);
-      const entries = rawEntries.map(([key, entry]) => {
+      const entries = Object.entries(value).map(([key, entry]) => {
         const [modelKey = key] =
           renames.find((names) => names?.has(key))?.get(key) ?? [];
         if (modelKey !== key) changes += 1;
@@ -1574,30 +1379,13 @@ const formatModelDefault = (
           : schema?.additionalProperties;
         return `${safeKey}: ${format(entry, property)}`;
       });
-      if (entries.length === 0) return '{}';
-      const literal = `{ ${entries.join(', ')} }`;
-      if (rawEntries.length > 0) {
-        const { declaredKeys, hasAdditionalProperties } =
-          collectReachableObjectKeys(node, context);
-        // An object default with only undeclared keys shares no properties with
-        // an optional-only model type, triggering TS2559. Casting to
-        // `Record<never, never>` preserves the runtime value and required-key
-        // checks while keeping declared-key validation on objects that set any.
-        if (
-          declaredKeys.size > 0 &&
-          !hasAdditionalProperties &&
-          rawEntries.every(([key]) => !declaredKeys.has(key))
-        ) {
-          return `(${literal} as Record<never, never>)`;
-        }
-      }
-      return isOpen ? `{ ...${literal} }` : literal;
+      return `{ ${entries.join(', ')} }`;
     }
     return String(value);
   };
 
-  const literal = format(defaultValue, defaultSchema);
-  return { literal, isChanged: changes > 0, hasTuple };
+  const formatted = format(defaultValue, defaultSchema);
+  return changes > 0 ? formatted : undefined;
 };
 
 // Whether a default holds date strings or `bigint`s that the schema itself
@@ -1615,9 +1403,8 @@ const hasEncodedValue = (
     name,
     { ...context, jsonInput: undefined },
     false,
-    false,
     true,
-  ).isChanged;
+  ) !== undefined;
 
 // A schema that renders to a single `zod.object({...})` — i.e. not a union,
 // not an intersection (`allOf`), and shaped like an object.
@@ -1797,20 +1584,40 @@ const DROPPED_KEYWORDS = [
 // branch with only `required`/`not`/annotations), or a union with such a member.
 const isPermissiveDefinition = (
   definition: ZodValidationSchemaDefinition,
+  context?: ContextSpec,
 ): boolean => {
   const first = definition.functions.at(0);
   if (!first) return true;
   const [fn, args] = first;
   if (fn === 'unknown' || fn === 'any') return true;
+  if (context && fn === 'namedRef') {
+    const { sourceRef } = args as NamedRefArgs;
+    const target = getComponentSchema(sourceRef, context);
+    if (target === true) return true;
+    if (!target || resolveZodType(target) !== 'unknown') return false;
+    const resolved = resolveNamedSchema(sourceRef, context);
+    return (
+      !!resolved &&
+      isPermissiveDefinition(
+        generateZodValidationSchemaDefinition(
+          resolved,
+          context,
+          sourceRef,
+          false,
+          false,
+        ),
+      )
+    );
+  }
   const base = decodeDiscriminatorSeparator(fn)?.base ?? fn;
   if (base === 'oneOf' || base === 'anyOf') {
-    return (args as ZodValidationSchemaDefinition[]).some(
-      isPermissiveDefinition,
+    return (args as ZodValidationSchemaDefinition[]).some((member) =>
+      isPermissiveDefinition(member, context),
     );
   }
   if (base === 'allOf') {
-    return (args as ZodValidationSchemaDefinition[]).every(
-      isPermissiveDefinition,
+    return (args as ZodValidationSchemaDefinition[]).every((member) =>
+      isPermissiveDefinition(member, context),
     );
   }
   return false;
@@ -2119,6 +1926,102 @@ const renderRenameTransform = (renames: PropertyRename[]): string => {
   return `({ ${pattern}, ...rest }) => ({ ...rest, ${entries.join(', ')} })`;
 };
 
+// Zod 3 parses a default as input. Follow only the properties and items
+// reached by that input. Report a repeated default, or fill only required
+// properties on a copy when preparing a finite output.
+const visitDefaults = (
+  schema: unknown,
+  value: unknown,
+  context: ContextSpec,
+  requiredOnly = false,
+  defaults = new Set<object>(),
+  refs = new Set<string>(),
+): boolean => {
+  if (!isObject(schema)) return false;
+  if (value === undefined && schema.default !== undefined) {
+    if (defaults.has(schema)) return true;
+    defaults = new Set(defaults).add(schema);
+    value = schema.default;
+  }
+  if (!isObject(value) && !Array.isArray(value)) return false;
+  const ref = getCircularRef(schema)?.ref ?? getRef(schema);
+  if (
+    ref &&
+    !refs.has(ref) &&
+    visitDefaults(
+      getComponentSchema(ref, context),
+      value,
+      context,
+      requiredOnly,
+      defaults,
+      new Set(refs).add(ref),
+    )
+  )
+    return true;
+  for (const key of ['allOf', 'anyOf', 'oneOf']) {
+    if (requiredOnly && key !== 'allOf') continue;
+    const members = schema[key];
+    if (
+      Array.isArray(members) &&
+      members.some((member) =>
+        visitDefaults(member, value, context, requiredOnly, defaults, refs),
+      )
+    )
+      return true;
+  }
+  if (Array.isArray(value)) {
+    const prefix = Array.isArray(schema.prefixItems) ? schema.prefixItems : [];
+    // Tuple positions are dereferenced before generation. Only MCP keeps
+    // their circular refs. Rest items use the ordinary array schema.
+    return value.some((item, index) =>
+      index < prefix.length
+        ? !!context.circularRefs &&
+          visitDefaults(prefix[index], item, context, requiredOnly, defaults)
+        : visitDefaults(schema.items, item, context, requiredOnly, defaults),
+    );
+  }
+  const properties = isObject(schema.properties) ? schema.properties : {};
+  return (
+    Object.entries(properties).some(([key, property]) => {
+      const present = Object.hasOwn(value, key);
+      if (requiredOnly && !present) {
+        if (!Array.isArray(schema.required) || !schema.required.includes(key))
+          return false;
+        if (!isObject(property) || property.default === undefined) return false;
+        if (defaults.has(property)) return true;
+        const child = structuredClone(property.default);
+        Object.defineProperty(value, key, { value: child, enumerable: true });
+        return visitDefaults(
+          property,
+          child,
+          context,
+          true,
+          new Set(defaults).add(property),
+        );
+      }
+      return visitDefaults(
+        property,
+        present ? value[key] : undefined,
+        context,
+        requiredOnly,
+        defaults,
+      );
+    }) ||
+    (isObject(schema.additionalProperties) &&
+      Object.entries(value).some(
+        ([key, item]) =>
+          !Object.hasOwn(properties, key) &&
+          visitDefaults(
+            schema.additionalProperties,
+            item,
+            context,
+            requiredOnly,
+            defaults,
+          ),
+      ))
+  );
+};
+
 export const generateZodValidationSchemaDefinition = (
   schemaInput: OpenApiSchemaObject | OpenApiReferenceObject | undefined,
   context: ContextSpec,
@@ -2204,6 +2107,45 @@ export const generateZodValidationSchemaDefinition = (
   },
 ): ZodValidationSchemaDefinition => {
   const path = rules?.path ?? name;
+  const component =
+    !isZodV4 && (rules?.useReusableSchemas || context.circularRefs)
+      ? getComponentKey(path.split(' > ', 1)[0])
+      : undefined;
+  const recursive =
+    component !== undefined && getCycleKeys(context).has(component);
+  let recursiveDefault = false;
+  if (
+    recursive &&
+    isObject(schemaInput) &&
+    'default' in schemaInput &&
+    schemaInput.default !== undefined &&
+    visitDefaults(schemaInput, undefined, context)
+  ) {
+    recursiveDefault = true;
+    // The transform skips parsing, so its result must include required defaults.
+    const value = structuredClone(schemaInput.default);
+    if (visitDefaults(schemaInput, value, context, true)) {
+      throw new Error(
+        `Recursive default at ${path} has no finite value in Zod 3`,
+      );
+    }
+    schemaInput = { ...schemaInput, default: value };
+  }
+  const pushDefaultEntry = (
+    chain: ZodValidationSchemaDefinition['functions'],
+    entry: [string, unknown],
+  ) => {
+    if (recursiveDefault) {
+      const fallback = entry[1] as string;
+      // Keep inline literals contextually typed and copy shared defaults per parse.
+      const transform = isBindingIdentifier(fallback)
+        ? `(value) => value === undefined ? structuredClone(${fallback}) : value`
+        : `(value): Exclude<typeof value, undefined> => value === undefined ? ${fallback} : value`;
+      chain.push(['optional', undefined], ['transform', transform]);
+    } else {
+      chain.push(entry);
+    }
+  };
   // Boolean schemas are real schemas: `true` ≡ `{}` (unknown) and
   // `false` ≡ `{ not: {} }` (never), matching the models core emits for them.
   // `false` takes the object form, so it gets the same modifiers and metadata.
@@ -2294,20 +2236,14 @@ export const generateZodValidationSchemaDefinition = (
           brandedTarget)
           ? 'prefault'
           : 'default';
-      const isOpen =
-        isFilledDefault(siblingSchema.default) && !!getCircularRef(schema);
-      const formatted = formatModelDefault(
-        siblingSchema.default,
-        siblingSchema,
-        name,
-        context,
-        isZodV4 && defaultFn === 'default',
-        isOpen,
-      );
       const defaultLiteral =
-        isOpen || formatted.isChanged
-          ? formatted.literal
-          : stringify(siblingSchema.default);
+        formatModelDefault(
+          siblingSchema.default,
+          siblingSchema,
+          name,
+          context,
+          isZodV4 && defaultFn === 'default',
+        ) ?? stringify(siblingSchema.default);
       if (defaultLiteral !== undefined) {
         if (
           isObject(siblingSchema.default) ||
@@ -2321,14 +2257,14 @@ export const generateZodValidationSchemaDefinition = (
           // Spreading object defaults preserves contextual types without excess-property checks.
           const entry: [string, unknown] = [
             defaultFn,
-            isOpen || Array.isArray(siblingSchema.default)
+            Array.isArray(siblingSchema.default)
               ? inlineDefault
               : `{ ...${inlineDefault} }`,
           ];
           if (isObject(siblingSchema.default)) {
             objectDefaults.set(entry, siblingSchema.default);
           }
-          functions.push(entry);
+          pushDefaultEntry(functions, entry);
         } else {
           consts.push(`export const ${defaultVarName} = ${defaultLiteral};`);
           functions.push([defaultFn, defaultVarName]);
@@ -3076,7 +3012,7 @@ export const generateZodValidationSchemaDefinition = (
       // oxlint-disable-next-line typescript/no-unnecessary-condition
       context.output?.override?.zod?.generateXor &&
       (schema.discriminator !== undefined ||
-        baseSchemas.some(isPermissiveDefinition) ||
+        baseSchemas.some((member) => isPermissiveDefinition(member)) ||
         !schemas.every((member, index) =>
           isFaithfullyRendered(
             withSiblingProperties(withParentType(member), pathOf(index)),
@@ -3131,7 +3067,7 @@ export const generateZodValidationSchemaDefinition = (
       !context.output.override.zod.generateXor &&
       isZodV4 &&
       supportsZodXor(context.output.packageJson) &&
-      !baseSchemas.some(isPermissiveDefinition) &&
+      !baseSchemas.some((member) => isPermissiveDefinition(member)) &&
       schemas.every((member, index) =>
         isFaithfullyRendered(
           withSiblingProperties(withParentType(member), pathOf(index)),
@@ -3276,35 +3212,15 @@ export const generateZodValidationSchemaDefinition = (
     defaultVarName = `${name}Default${constsCounterValue}`;
     let defaultValue: string | undefined;
 
-    const isCircular =
-      !!context.circularRefs &&
-      isFilledDefault(schema.default) &&
-      holdsCircularRef({
-        ...schema,
-        properties: getObjectLevel(schema, name, context).properties,
-      });
-    const formatDefault = (isOpen: boolean) =>
-      formatModelDefault(
-        schema.default,
-        schema,
-        name,
-        context,
-        !isWireDefault,
-        isOpen,
-      );
-    const formatted = formatDefault(false);
-    const datedDefault = formatted.isChanged ? formatted.literal : undefined;
+    const datedDefault = formatModelDefault(
+      schema.default,
+      schema,
+      name,
+      context,
+      !isWireDefault,
+    );
 
-    if (isCircular && formatted.hasTuple) {
-      // Keep literal values and keys out of the reference-sentinel rewrite.
-      defaultVarName = formatDefault(true).literal.replaceAll(
-        '__REF_',
-        '\\u005f_REF_',
-      );
-    } else if (isCircular) {
-      // Each literal in it has an `as const`, so it can be a named const.
-      defaultValue = formatted.literal;
-    } else if (datedDefault && isString(schema.default)) {
+    if (datedDefault && isString(schema.default)) {
       defaultValue = datedDefault;
     } else if (isObject(schema.default)) {
       // Narrow string literals individually with `as const` so `zod.enum([...])`
@@ -3565,7 +3481,7 @@ export const generateZodValidationSchemaDefinition = (
     if (isObject(schema.default)) {
       objectDefaults.set(entry, schema.default);
     }
-    functions.push(entry);
+    pushDefaultEntry(functions, entry);
   };
 
   // Handle multi-type schemas (OpenAPI 3.1+ type arrays)
@@ -4009,7 +3925,10 @@ export const generateZodValidationSchemaDefinition = (
             ...(rules?.additionalRequired ?? []),
           ]);
 
-          functions.push([
+          const object: [
+            string,
+            Record<string, ZodValidationSchemaDefinition>,
+          ] = [
             objectType,
             Object.keys(properties)
               .map((key) => ({
@@ -4035,7 +3954,23 @@ export const generateZodValidationSchemaDefinition = (
                   ),
               }))
               .reduce((acc, curr) => ({ ...acc, ...curr }), {}),
-          ]);
+          ];
+          if (recursive) {
+            for (const [key, field] of Object.entries(object[1])) {
+              if (
+                requiredKeys.has(key) &&
+                isPermissiveDefinition(field, context)
+              ) {
+                const description = field.functions.at(-1)?.[0] === 'describe';
+                field.functions.splice(
+                  description ? -1 : field.functions.length,
+                  0,
+                  ['requiredUnknown', undefined],
+                );
+              }
+            }
+          }
+          functions.push(object);
 
           if (allowsAnyAdditional) {
             if (!isZodV4) {
@@ -4612,11 +4547,7 @@ const mergeAllOfDefaults = (
   const fn = resolved.some((item) => item.fn === 'prefault')
     ? 'prefault'
     : 'default';
-  if (
-    resolved.every(
-      (item) => item.value !== undefined || item.rhs.startsWith('{'),
-    )
-  ) {
+  if (resolved.every((item) => item.rhs.startsWith('{'))) {
     // The merge keeps one declaration per property, so a value that one part
     // sets may not fit the declaration of another.
     // Unions past the limit are not merged, so they need no default.
@@ -7507,7 +7438,13 @@ ${Object.entries(objectArgs)
   ): string => {
     let expression = '';
     for (const property of functions) {
-      if (property[0] === 'refine') {
+      if (property[0] === 'requiredUnknown') {
+        // Zod 3 makes a key optional when its input or output includes undefined.
+        const schema = expression.startsWith('.')
+          ? `zod${expression}`
+          : expression;
+        expression = `zod.custom<{} | null>().pipe(${schema}).refine((value): value is {} | null => value !== undefined)`;
+      } else if (property[0] === 'refine') {
         expression = renderZodRefine(
           property[1],
           variant,
@@ -8095,6 +8032,7 @@ const parseBodyAndResponse = ({
             required: true,
             useReusableSchemas,
             schemaExtension,
+            path: !isZodV4 && context.circularRefs ? getRef(schema) : undefined,
             urlEncoded: isFormUrlEncoded,
           },
         ),
@@ -8626,928 +8564,6 @@ const getCircularModelType = (
   return `${type} & Required<Pick<${model}, (${keys.join(' | ')}) & keyof (${model})>>${orNull}`;
 };
 
-interface RenderedCircularEntry {
-  key: string;
-  target: CircularRefTarget;
-  required: readonly string[];
-  constName: string;
-  step?: DecodeStep;
-  schema: OpenApiSchemaObject;
-  component: ReturnType<typeof parseZodValidationSchemaDefinition>;
-  outputType: string;
-  baseModelType?: string;
-}
-
-const findRenderedTarget = (
-  circularRef: CircularRef,
-  entries: readonly RenderedCircularEntry[],
-  required: readonly string[] = [],
-  step?: DecodeStep,
-): RenderedCircularEntry | undefined =>
-  entries.find(
-    (entry) =>
-      entry.target.key === circularRef.key &&
-      entry.step === step &&
-      entry.required.length === required.length &&
-      entry.required.every((key, index) => key === required[index]),
-  ) ?? entries.find((entry) => entry.target.key === circularRef.key);
-
-/**
- * Whether Zod 3 code generation emits a `.default(...)` for this schema node.
- * Mirrors `keepsDefault` in `generateZodValidationSchemaDefinition`: a string
- * `const` discards any default that differs from the `const` (and isn't `null`
- * on a nullable schema).
- */
-const hasEmittedZod3Default = (
-  node: Record<string, unknown>,
-  context: ContextSpec,
-): boolean => {
-  if (node.default === undefined) return false;
-  const schema = node as OpenApiNonBooleanSchemaObject;
-  if (!('const' in schema) || schema.enum) return true;
-  const isNullable =
-    schema.nullable === true ||
-    (Array.isArray(schema.type) && schema.type.includes('null'));
-  const nonNullTypes = [schema.type]
-    .flat()
-    .filter((t) => typeof t === 'string' && t !== 'null');
-  const isStringType =
-    nonNullTypes.length === 1
-      ? nonNullTypes[0] === 'string'
-      : nonNullTypes.length === 0 && typeof schema.const === 'string';
-  const isStringConst =
-    isStringType &&
-    !isDateFormatType(schema.format, context.output.override) &&
-    schema.format !== 'binary' &&
-    !(
-      isOctetStreamContentType(schema.contentMediaType) &&
-      !schema.contentEncoding
-    );
-  if (!isStringConst) return true;
-  return (
-    schema.default === schema.const || (isNullable && schema.default === null)
-  );
-};
-
-const zod3SchemaAcceptsUndefined = (
-  node: unknown,
-  context: ContextSpec,
-  entries: readonly RenderedCircularEntry[],
-  affected: ReadonlySet<string>,
-  seen = new Set<object>(),
-): boolean => {
-  if (!isObject(node) || seen.has(node)) return false;
-  if (hasEmittedZod3Default(node, context)) return true;
-  const circularRef = getCircularRef(node);
-  if (circularRef) {
-    const entry = findRenderedTarget(circularRef, entries);
-    return (
-      !!entry &&
-      affected.has(entry.key) &&
-      isObject(entry.schema) &&
-      hasEmittedZod3Default(entry.schema, context)
-    );
-  }
-  seen.add(node);
-  for (const key of ['oneOf', 'anyOf'] as const) {
-    const members = node[key];
-    if (
-      Array.isArray(members) &&
-      members.some((member) =>
-        zod3SchemaAcceptsUndefined(member, context, entries, affected, seen),
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const getObjectAdditionalProperties = (
-  schema: OpenApiNonBooleanSchemaObject,
-  context: ContextSpec,
-  seen = new Set<object>(),
-): OpenApiSchemaObject | undefined => {
-  if (seen.has(schema)) return undefined;
-  seen.add(schema);
-  if (
-    isObject(schema.additionalProperties) &&
-    (getCircularRef(schema.additionalProperties) !== undefined ||
-      Object.keys(schema.additionalProperties).length > 0)
-  ) {
-    return schema.additionalProperties as OpenApiSchemaObject;
-  }
-  if (Array.isArray(schema.allOf)) {
-    for (const member of schema.allOf) {
-      const resolved = resolveUnionMemberSchema(member, context);
-      if (!resolved) continue;
-      const found = getObjectAdditionalProperties(resolved, context, seen);
-      if (found) return found;
-    }
-  }
-  return undefined;
-};
-
-// Whether the object or a member of its `allOf` allows any extra key.
-const allowsAnyExtraKey = (
-  schema: OpenApiNonBooleanSchemaObject,
-  context: ContextSpec,
-  seen = new Set<object>(),
-): boolean => {
-  if (seen.has(schema)) return false;
-  seen.add(schema);
-  const { additionalProperties } = schema;
-  if (
-    additionalProperties === true ||
-    (isObject(additionalProperties) &&
-      getCircularRef(additionalProperties) === undefined &&
-      Object.keys(additionalProperties).length === 0)
-  ) {
-    return true;
-  }
-  return (Array.isArray(schema.allOf) ? schema.allOf : []).some((member) => {
-    if (!isObject(member) || getCircularRef(member) !== undefined) return false;
-    const resolved = resolveUnionMemberSchema(
-      member as OpenApiSchemaObject,
-      context,
-    );
-    return !!resolved && allowsAnyExtraKey(resolved, context, seen);
-  });
-};
-
-/**
- * Whether a Zod 3 recursive schema node's input type differs from its output
- * type due to a default (a default on a required position or component root, or
- * a reference to another affected recursive component).
- */
-const schemaNeedsZod3Input = (
-  node: unknown,
-  extraRequired: readonly string[],
-  isRequiredPosition: boolean,
-  context: ContextSpec,
-  entries: readonly RenderedCircularEntry[],
-  affected: ReadonlySet<string>,
-  // A node reached as optional can be reached again as required.
-  seen: Record<'required' | 'optional', Set<object>> = {
-    required: new Set(),
-    optional: new Set(),
-  },
-): boolean => {
-  const visited = seen[isRequiredPosition ? 'required' : 'optional'];
-  if (!isObject(node) || visited.has(node)) return false;
-  if (isRequiredPosition && hasEmittedZod3Default(node, context)) return true;
-  const circularRef = getCircularRef(node);
-  if (circularRef) {
-    const entry = findRenderedTarget(circularRef, entries);
-    return !!entry && affected.has(entry.key);
-  }
-  visited.add(node);
-
-  const schema = node as OpenApiNonBooleanSchemaObject;
-  if (
-    schema.items !== undefined &&
-    schemaNeedsZod3Input(
-      schema.items,
-      [],
-      true,
-      context,
-      entries,
-      affected,
-      seen,
-    )
-  ) {
-    return true;
-  }
-  if (
-    Array.isArray(schema.prefixItems) &&
-    schema.prefixItems.some((item) =>
-      schemaNeedsZod3Input(item, [], true, context, entries, affected, seen),
-    )
-  ) {
-    return true;
-  }
-  const additionalPropertiesSchema = getObjectAdditionalProperties(
-    schema,
-    context,
-  );
-  if (
-    additionalPropertiesSchema !== undefined &&
-    schemaNeedsZod3Input(
-      additionalPropertiesSchema,
-      [],
-      true,
-      context,
-      entries,
-      affected,
-      seen,
-    )
-  ) {
-    return true;
-  }
-  for (const key of ['oneOf', 'anyOf'] as const) {
-    const members = schema[key];
-    if (
-      Array.isArray(members) &&
-      members.some((member) =>
-        schemaNeedsZod3Input(
-          member,
-          [],
-          isRequiredPosition,
-          context,
-          entries,
-          affected,
-          seen,
-        ),
-      )
-    ) {
-      return true;
-    }
-  }
-  if (
-    schema.type === 'object' ||
-    isObject(schema.properties) ||
-    Array.isArray(schema.allOf)
-  ) {
-    const { properties, required } = getObjectLevel(schema, '', context);
-    const reqSet = new Set([...required, ...extraRequired]);
-    for (const [propKey, propSchema] of Object.entries(properties)) {
-      if (
-        schemaNeedsZod3Input(
-          propSchema,
-          [],
-          reqSet.has(propKey),
-          context,
-          entries,
-          affected,
-          seen,
-        )
-      ) {
-        return true;
-      }
-    }
-    if (
-      Array.isArray(schema.allOf) &&
-      schema.allOf.some(
-        (member) =>
-          isObject(member) &&
-          getCircularRef(member) !== undefined &&
-          schemaNeedsZod3Input(
-            member,
-            [],
-            isRequiredPosition,
-            context,
-            entries,
-            affected,
-            seen,
-          ),
-      )
-    ) {
-      return true;
-    }
-    // `getObjectLevel` does not read the properties of a union in an `allOf`.
-    if (
-      getAllOfUnionMembers(schema, context).some((member) =>
-        schemaNeedsZod3Input(
-          member,
-          [],
-          false,
-          context,
-          entries,
-          affected,
-          seen,
-        ),
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
-/** The `allOf` members that are a `oneOf` or `anyOf`, which is not a ref to a recursive schema. */
-const getAllOfUnionMembers = (
-  schema: OpenApiNonBooleanSchemaObject,
-  context: ContextSpec,
-): OpenApiNonBooleanSchemaObject[] =>
-  (Array.isArray(schema.allOf) ? schema.allOf : []).flatMap((member) => {
-    if (!isObject(member) || getCircularRef(member) !== undefined) return [];
-    const resolved = resolveUnionMemberSchema(
-      member as OpenApiSchemaObject,
-      context,
-    );
-    return resolved &&
-      (Array.isArray(resolved.oneOf) || Array.isArray(resolved.anyOf))
-      ? [resolved]
-      : [];
-  });
-
-const renderZod3StringInputType = (
-  schema: OpenApiNonBooleanSchemaObject,
-  context: ContextSpec,
-  urlEncoded: boolean,
-): string => {
-  if (isDateSchema(schema, context)) return 'Date';
-  if (
-    !urlEncoded &&
-    !findCustomFormatType(schema, context) &&
-    (schema.format === 'binary' ||
-      (isOctetStreamContentType(schema.contentMediaType) &&
-        !schema.contentEncoding))
-  ) {
-    return getGlobalTypeNames(context).blob;
-  }
-  return 'string';
-};
-
-/**
- * Renders the TypeScript input type for an affected Zod 3 recursive component,
- * making only defaulted fields optional and adding top-level `undefined` only
- * when the schema itself has a default.
- */
-const renderZod3InputType = (
-  node: unknown,
-  baseModelType: string | undefined,
-  extraRequired: readonly string[],
-  renames: ReadonlyMap<string, ReadonlySet<string>> | undefined,
-  context: ContextSpec,
-  entries: readonly RenderedCircularEntry[],
-  affected: ReadonlySet<string>,
-  inputTypeNames: ReadonlyMap<string, string>,
-  useDistributiveOmit: () => string,
-  urlEncoded: boolean,
-  strict: boolean,
-  seen = new Set<unknown>(),
-): string => {
-  const withDefaultUndefined = (typeExpr: string, hasDefault: boolean) =>
-    hasDefault ? `(${typeExpr}) | undefined` : typeExpr;
-
-  // `false` and an empty `not` admit no value, as in `resolveZodType`.
-  if (node === false) return 'never';
-  if (!isObject(node)) return baseModelType ?? 'unknown';
-  if (isObject(node.not) && Object.keys(node.not).length === 0) return 'never';
-  const schema = node as OpenApiNonBooleanSchemaObject;
-  const hasDefault = hasEmittedZod3Default(node, context);
-  const isNullable =
-    schema.nullable === true ||
-    (Array.isArray(schema.type) && schema.type.includes('null'));
-  const withWrappers = (typeExpr: string) =>
-    withDefaultUndefined(
-      isNullable ? `(${typeExpr}) | null` : typeExpr,
-      hasDefault,
-    );
-  const nonNullBase = baseModelType
-    ? isNullable
-      ? `NonNullable<${baseModelType}>`
-      : baseModelType
-    : undefined;
-
-  const circularRef = getCircularRef(node);
-  if (circularRef) {
-    const targetEntry = findRenderedTarget(circularRef, entries);
-    const refType = targetEntry
-      ? (inputTypeNames.get(targetEntry.key) ?? targetEntry.outputType)
-      : (baseModelType ?? 'unknown');
-    return withWrappers(refType);
-  }
-
-  if (typeof node.$ref === 'string' || isDynamicReference(node)) {
-    const key = getSchemaNodeKey(node);
-    if (!seen.has(key)) {
-      const resolved = resolveDefaultSchema(node, context);
-      if (resolved) {
-        seen.add(key);
-        try {
-          return renderZod3InputType(
-            resolved,
-            baseModelType,
-            extraRequired,
-            renames,
-            context,
-            entries,
-            affected,
-            inputTypeNames,
-            useDistributiveOmit,
-            urlEncoded,
-            strict,
-            seen,
-          );
-        } finally {
-          seen.delete(key);
-        }
-      }
-    }
-  }
-
-  // A recursive member of an `allOf` is its own input type. Reading its
-  // properties here would not end.
-  if (
-    Array.isArray(schema.allOf) &&
-    schema.allOf.some((member) => getCircularRef(member) !== undefined)
-  ) {
-    const others = schema.allOf.filter(
-      (member) => getCircularRef(member) === undefined,
-    );
-    const required = [
-      ...new Set([
-        ...(Array.isArray(schema.required) ? schema.required : []),
-        ...extraRequired,
-        ...others.flatMap(
-          (member) => resolveDefaultSchema(member, context)?.required ?? [],
-        ),
-      ]),
-    ];
-    const renderOther = (part: unknown) =>
-      renderZod3InputType(
-        part,
-        undefined,
-        required,
-        undefined,
-        context,
-        entries,
-        affected,
-        inputTypeNames,
-        useDistributiveOmit,
-        urlEncoded,
-        strict,
-        seen,
-      );
-    const parts = [
-      ...schema.allOf.flatMap((member) => {
-        const ref = getCircularRef(member);
-        if (!ref) return [];
-        const target = findRenderedTarget(ref, entries, required);
-        return [
-          target
-            ? (inputTypeNames.get(target.key) ?? target.outputType)
-            : (nonNullBase ?? 'unknown'),
-        ];
-      }),
-      ...others.map((member) => renderOther(member)),
-      ...(isObject(schema.properties)
-        ? [
-            renderOther({
-              type: 'object',
-              properties: schema.properties,
-              required: schema.required,
-              additionalProperties: schema.additionalProperties,
-            }),
-          ]
-        : []),
-      // A member that only requires keys adds no type of its own.
-    ].filter((part) => part !== '{ [key: string]: unknown }');
-    return withWrappers(parts.map((part) => `(${part})`).join(' & '));
-  }
-
-  const nonNullTypes = [schema.type]
-    .flat()
-    .filter((t) => typeof t === 'string' && t !== 'null');
-  if (nonNullTypes.length > 1) {
-    if (schema.const !== undefined) {
-      return withWrappers(JSON.stringify(schema.const));
-    }
-    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-      const enumType = schema.enum
-        .map((value) => JSON.stringify(value))
-        .join(' | ');
-      return withWrappers(enumType);
-    }
-    if (
-      baseModelType &&
-      !nonNullTypes.includes('array') &&
-      !nonNullTypes.includes('object')
-    ) {
-      return withDefaultUndefined(baseModelType, hasDefault);
-    }
-    const memberTypes = nonNullTypes.map((memberType) => {
-      if (memberType === 'array') {
-        return renderZod3InputType(
-          {
-            type: 'array',
-            items: schema.items,
-            prefixItems: schema.prefixItems,
-            minItems: schema.minItems,
-            maxItems: schema.maxItems,
-          },
-          nonNullBase
-            ? `Extract<${nonNullBase}, readonly unknown[]>`
-            : undefined,
-          [],
-          undefined,
-          context,
-          entries,
-          affected,
-          inputTypeNames,
-          useDistributiveOmit,
-          urlEncoded,
-          strict,
-          seen,
-        );
-      }
-      if (memberType === 'object') {
-        return renderZod3InputType(
-          {
-            type: 'object',
-            properties: schema.properties,
-            required: schema.required,
-            additionalProperties: schema.additionalProperties,
-            allOf: schema.allOf,
-            oneOf: schema.oneOf,
-            anyOf: schema.anyOf,
-          },
-          nonNullBase
-            ? `Exclude<${nonNullBase}, string | number | boolean | readonly unknown[] | null | undefined>`
-            : undefined,
-          extraRequired,
-          renames,
-          context,
-          entries,
-          affected,
-          inputTypeNames,
-          useDistributiveOmit,
-          urlEncoded,
-          strict,
-          seen,
-        );
-      }
-      if (memberType === 'string') {
-        return renderZod3StringInputType(schema, context, urlEncoded);
-      }
-      if (memberType === 'number' || memberType === 'integer') return 'number';
-      return 'boolean';
-    });
-    return withWrappers(memberTypes.join(' | '));
-  }
-
-  if (Array.isArray(schema.prefixItems) && schema.prefixItems.length > 0) {
-    const minItems = safeNumericConstraint(schema.minItems, 'minItems') ?? null;
-    const maxItems = safeNumericConstraint(schema.maxItems, 'maxItems') ?? null;
-    const slicedPrefix = schema.prefixItems.slice(
-      0,
-      Math.max(0, maxItems ?? schema.prefixItems.length),
-    );
-    const hasRest =
-      !!schema.items &&
-      (maxItems === null || maxItems > schema.prefixItems.length);
-    const itemTypes = slicedPrefix.map((item, idx) =>
-      renderZod3InputType(
-        item,
-        nonNullBase
-          ? `Exclude<(${nonNullBase})[${idx}], undefined>`
-          : undefined,
-        [],
-        undefined,
-        context,
-        entries,
-        affected,
-        inputTypeNames,
-        useDistributiveOmit,
-        urlEncoded,
-        strict,
-        seen,
-      ),
-    );
-    const restType = hasRest
-      ? renderZod3InputType(
-          schema.items,
-          undefined,
-          [],
-          undefined,
-          context,
-          entries,
-          affected,
-          inputTypeNames,
-          useDistributiveOmit,
-          urlEncoded,
-          strict,
-          seen,
-        )
-      : undefined;
-    const fullTuple = `[${[
-      ...itemTypes,
-      ...(restType !== undefined ? [`...(${restType})[]`] : []),
-    ].join(', ')}]`;
-    const shortest = Math.max(
-      0,
-      Math.ceil(
-        minItems ??
-          (slicedPrefix.length < schema.prefixItems.length
-            ? 0
-            : slicedPrefix.length),
-      ),
-    );
-    const tupleType =
-      shortest < itemTypes.length
-        ? [
-            ...Array.from(
-              { length: itemTypes.length - shortest },
-              (_, index) =>
-                `[${itemTypes.slice(0, shortest + index).join(', ')}]`,
-            ),
-            fullTuple,
-          ].join(' | ')
-        : fullTuple;
-    return withWrappers(tupleType);
-  }
-
-  if (
-    schema.type === 'array' ||
-    nonNullTypes.includes('array') ||
-    schema.items !== undefined
-  ) {
-    const itemBase = nonNullBase ? `(${nonNullBase})[number]` : undefined;
-    const arrType = `(${renderZod3InputType(
-      schema.items,
-      itemBase,
-      [],
-      undefined,
-      context,
-      entries,
-      affected,
-      inputTypeNames,
-      useDistributiveOmit,
-      urlEncoded,
-      strict,
-      seen,
-    )})[]`;
-    return withWrappers(arrType);
-  }
-
-  const additionalSchema = getObjectAdditionalProperties(schema, context);
-  const unionMembers = schema.oneOf ?? schema.anyOf;
-  if (Array.isArray(unionMembers)) {
-    // The keys that an outer `allOf` requires apply to each member. Those of
-    // the union itself only do in strict mode beside `properties`, as in the
-    // validator.
-    const memberRequired =
-      strict && !schema.allOf && isObject(schema.properties)
-        ? [
-            ...new Set([
-              ...(Array.isArray(schema.required) ? schema.required : []),
-              ...extraRequired,
-            ]),
-          ]
-        : extraRequired;
-    const parts = unionMembers.map((member) =>
-      renderZod3InputType(
-        member,
-        undefined,
-        memberRequired,
-        undefined,
-        context,
-        entries,
-        affected,
-        inputTypeNames,
-        useDistributiveOmit,
-        urlEncoded,
-        strict,
-        seen,
-      ),
-    );
-    const unionExpr = parts.join(' | ');
-    if (isObject(schema.properties)) {
-      const siblingSchema = {
-        ...schema,
-        oneOf: undefined,
-        anyOf: undefined,
-        default: undefined,
-        nullable: undefined,
-      };
-      const siblingType = renderZod3InputType(
-        siblingSchema,
-        undefined,
-        extraRequired,
-        renames,
-        context,
-        entries,
-        affected,
-        inputTypeNames,
-        useDistributiveOmit,
-        urlEncoded,
-        strict,
-        seen,
-      );
-      return withWrappers(`(${unionExpr}) & (${siblingType})`);
-    }
-    return withWrappers(unionExpr);
-  }
-
-  if (
-    schema.type === 'object' ||
-    nonNullTypes.includes('object') ||
-    isObject(schema.properties) ||
-    Array.isArray(schema.allOf) ||
-    additionalSchema !== undefined
-  ) {
-    const { properties, required } = getObjectLevel(schema, '', context);
-    const propEntries = Object.entries(properties);
-    const renderPart = (part: unknown, partRequired: readonly string[] = []) =>
-      renderZod3InputType(
-        part,
-        undefined,
-        partRequired,
-        undefined,
-        context,
-        entries,
-        affected,
-        inputTypeNames,
-        useDistributiveOmit,
-        urlEncoded,
-        strict,
-        seen,
-      );
-    // An `allOf` without properties can hold scalars, so each member is
-    // rendered as it is.
-    if (
-      Array.isArray(schema.allOf) &&
-      schema.allOf.length > 0 &&
-      propEntries.length === 0 &&
-      additionalSchema === undefined &&
-      !nonNullBase &&
-      !isObject(schema.properties)
-    ) {
-      return withWrappers(
-        schema.allOf.map((member) => `(${renderPart(member)})`).join(' & '),
-      );
-    }
-    // The input type of a union in the `allOf` differs from the model, so the
-    // object is rebuilt beside it.
-    const allOfUnions = getAllOfUnionMembers(schema, context);
-    const hasChangedUnion = allOfUnions.some((member) =>
-      schemaNeedsZod3Input(member, [], false, context, entries, affected),
-    );
-    const additionalNeedsCustom =
-      additionalSchema !== undefined &&
-      schemaNeedsZod3Input(
-        additionalSchema,
-        [],
-        true,
-        context,
-        entries,
-        affected,
-      );
-
-    if (propEntries.length === 0 && !hasChangedUnion) {
-      if (additionalSchema !== undefined) {
-        const valueBase = nonNullBase ? `(${nonNullBase})[string]` : undefined;
-        const valueType = renderZod3InputType(
-          additionalSchema,
-          valueBase,
-          [],
-          undefined,
-          context,
-          entries,
-          affected,
-          inputTypeNames,
-          useDistributiveOmit,
-          urlEncoded,
-          strict,
-          seen,
-        );
-        // Use an index signature rather than `Record<string, ...>` so a
-        // self-referencing root record alias does not trigger TS2456.
-        return withWrappers(`{ [key: string]: ${valueType} }`);
-      }
-      return withWrappers(nonNullBase ?? '{ [key: string]: unknown }');
-    }
-
-    const reqSet = new Set([...required, ...extraRequired]);
-    const ownRenames = renames ?? getModelRenames(schema, context);
-    const rebuildAll = !nonNullBase || additionalNeedsCustom || hasChangedUnion;
-    const changedKeys: string[] = [];
-    const renderedEntries: string[] = [];
-    for (const [propKey, propSchema] of propEntries) {
-      const propIsRequired = reqSet.has(propKey);
-      const propAcceptsUndefined = zod3SchemaAcceptsUndefined(
-        propSchema,
-        context,
-        entries,
-        affected,
-      );
-      const propNeedsCustom = schemaNeedsZod3Input(
-        propSchema,
-        [],
-        propIsRequired,
-        context,
-        entries,
-        affected,
-      );
-      // The model type keeps a key optional that only this variant requires.
-      const isMadeRequired =
-        !!nonNullBase &&
-        extraRequired.includes(propKey) &&
-        !propAcceptsUndefined;
-      const isChanged =
-        (propIsRequired && propAcceptsUndefined) ||
-        propNeedsCustom ||
-        isMadeRequired;
-      if (!rebuildAll && !isChanged) {
-        continue;
-      }
-      const [modelKey = propKey] = ownRenames.get(propKey) ?? [];
-      const keyLiteral = JSON.stringify(modelKey);
-      const propBaseType = nonNullBase
-        ? `Exclude<(${nonNullBase})[${keyLiteral}], undefined>`
-        : undefined;
-      if (!isChanged && nonNullBase) {
-        const optionalMark = propIsRequired ? '' : '?';
-        renderedEntries.push(
-          `${keyLiteral}${optionalMark}: (${nonNullBase})[${keyLiteral}]`,
-        );
-        continue;
-      }
-      changedKeys.push(keyLiteral);
-      const propType =
-        !propNeedsCustom && nonNullBase
-          ? isMadeRequired
-            ? `Exclude<(${nonNullBase})[${keyLiteral}], undefined>`
-            : `(${nonNullBase})[${keyLiteral}] | undefined`
-          : renderZod3InputType(
-              propSchema,
-              propBaseType,
-              [],
-              undefined,
-              context,
-              entries,
-              affected,
-              inputTypeNames,
-              useDistributiveOmit,
-              urlEncoded,
-              strict,
-              seen,
-            );
-      const optionalMark = !propIsRequired || propAcceptsUndefined ? '?' : '';
-      renderedEntries.push(`${keyLiteral}${optionalMark}: ${propType}`);
-    }
-
-    let objType: string;
-    if (rebuildAll) {
-      const baseObj = `{ ${renderedEntries.join('; ')} }`;
-      if (additionalSchema !== undefined) {
-        const valueType = renderZod3InputType(
-          additionalSchema,
-          undefined,
-          [],
-          undefined,
-          context,
-          entries,
-          affected,
-          inputTypeNames,
-          useDistributiveOmit,
-          urlEncoded,
-          strict,
-          seen,
-        );
-        objType = `${baseObj} & { [key: string]: ${valueType} }`;
-      } else if (nonNullBase && allowsAnyExtraKey(schema, context)) {
-        // The model type has this index signature, which the rebuild loses.
-        objType = `${baseObj} & { [key: string]: unknown }`;
-      } else {
-        objType = baseObj;
-      }
-    } else {
-      objType =
-        changedKeys.length === 0
-          ? nonNullBase
-          : `${useDistributiveOmit()}<${nonNullBase}, ${changedKeys.join(' | ')}> & { ${renderedEntries.join('; ')} }`;
-    }
-    // A rebuilt object has lost the unions that the model type held.
-    if (rebuildAll) {
-      for (const member of allOfUnions) {
-        objType = `(${objType}) & (${renderPart(member, [...reqSet])})`;
-      }
-    }
-    return withWrappers(objType);
-  }
-
-  if (baseModelType) {
-    return withDefaultUndefined(baseModelType, hasDefault);
-  }
-  if (schema.const !== undefined) {
-    return withWrappers(JSON.stringify(schema.const));
-  }
-  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    const enumType = schema.enum
-      .map((value) => JSON.stringify(value))
-      .join(' | ');
-    return withWrappers(enumType);
-  }
-  if (schema.type === 'null' || (nonNullTypes.length === 0 && isNullable)) {
-    return withDefaultUndefined('null', hasDefault);
-  }
-  const primitiveTypes = nonNullTypes.map((t) =>
-    t === 'string'
-      ? renderZod3StringInputType(schema, context, urlEncoded)
-      : t === 'number' || t === 'integer'
-        ? 'number'
-        : t === 'boolean'
-          ? 'boolean'
-          : 'unknown',
-  );
-  const leafType =
-    primitiveTypes.length > 0 ? primitiveTypes.join(' | ') : 'unknown';
-  return withWrappers(leafType);
-};
-
 const generateZodRoute = async (
   {
     operationId,
@@ -9727,6 +8743,7 @@ const generateZodRoute = async (
         isZodV4,
         {
           required: true,
+          path: isZodV4 ? undefined : target.ref,
           additionalRequired: [...required],
           constNameRegistry,
           schemaExtension,
@@ -9801,139 +8818,28 @@ const generateZodRoute = async (
 
       const constNameRegistry: Record<string, number> = {};
       const imports = [...main.imports];
-      const rendered: RenderedCircularEntry[] = [];
+      const lines: string[] = [];
       // Grows while it is read, as a component can refer to others.
-      for (const [
-        key,
-        { target, required, constName, jsonInput, step },
-      ] of components.entries()) {
-        const componentContext = { ...partContext, ...jsonInput };
-        const componentSchema = dereferenceCircular(
-          target,
-          componentContext,
-          constName,
-        );
+      for (const {
+        target,
+        required,
+        constName,
+        jsonInput,
+        step,
+      } of components.values()) {
         const component = parse(
-          generateZodValidationSchemaDefinition(
-            componentSchema,
-            componentContext,
-            camel(constName),
-            strict,
-            isZodV4,
-            {
-              required: true,
-              additionalRequired: [...required],
-              constNameRegistry,
-              schemaExtension,
-              urlEncoded: circular.urlEncoded,
-            },
+          generateComponent(
+            target,
+            required,
+            constName,
+            constNameRegistry,
+            jsonInput,
           ),
           renderContext,
           undefined,
           step,
         );
         imports.push(...component.imports);
-        if (circular.getModelType) {
-          recursiveModels.add(getRefInfo(target.ref, context).name);
-        }
-        rendered.push({
-          key,
-          target,
-          required,
-          constName,
-          step,
-          schema: componentSchema,
-          component,
-          outputType:
-            circular.getModelType && !isWireStep(step)
-              ? getCircularModelType(
-                  target,
-                  required,
-                  partContext,
-                  circular.getModelType,
-                )
-              : 'unknown',
-          baseModelType:
-            circular.getModelType && !isWireStep(step) && !target.property
-              ? circular.getModelType(
-                  getRefInfo(target.ref, context).name,
-                  !!partContext.circularRefs?.isBody,
-                )
-              : undefined,
-        });
-      }
-
-      const affectedZod3 = new Set<string>();
-      const zod3InputTypeNames = new Map<string, string>();
-      if (!isZodV4 && circular.getModelType) {
-        let changed = true;
-        while (changed) {
-          changed = false;
-          for (const entry of rendered) {
-            if (affectedZod3.has(entry.key) || isWireStep(entry.step)) continue;
-            if (
-              schemaNeedsZod3Input(
-                entry.schema,
-                entry.required,
-                true,
-                partContext,
-                rendered,
-                affectedZod3,
-              )
-            ) {
-              affectedZod3.add(entry.key);
-              changed = true;
-            }
-          }
-        }
-        for (const entry of rendered) {
-          if (!affectedZod3.has(entry.key)) continue;
-          zod3InputTypeNames.set(
-            entry.key,
-            allocateConstName(`${pascal(entry.constName)}Input`, taken),
-          );
-        }
-      }
-
-      const lines: string[] = [];
-      let distributiveOmitName: string | undefined;
-      const useDistributiveOmit = () => {
-        if (!distributiveOmitName) {
-          distributiveOmitName = allocateConstName(
-            `DistributiveOmit${suffix}`,
-            taken,
-          );
-        }
-        return distributiveOmitName;
-      };
-      const inputAliasLines: string[] = [];
-      for (const entry of rendered) {
-        const inputTypeName = zod3InputTypeNames.get(entry.key);
-        if (!inputTypeName) continue;
-        const inputType = renderZod3InputType(
-          entry.schema,
-          entry.baseModelType,
-          entry.required,
-          getModelRenames({ $ref: entry.target.ref }, partContext),
-          partContext,
-          rendered,
-          affectedZod3,
-          zod3InputTypeNames,
-          useDistributiveOmit,
-          !!circular.urlEncoded,
-          strict,
-        );
-        inputAliasLines.push(`type ${inputTypeName} = ${inputType};`);
-      }
-      if (distributiveOmitName) {
-        lines.push(
-          `type ${distributiveOmitName}<T, K extends globalThis.PropertyKey> = T extends unknown ? globalThis.Omit<T, K> : never;`,
-        );
-      }
-      lines.push(...inputAliasLines);
-
-      for (const entry of rendered) {
-        const { constName, component, outputType } = entry;
         if (component.consts) {
           // An exported `[]` is a `never[]`. A local one has no type of its own,
           // which `noImplicitAny` rejects.
@@ -9946,19 +8852,28 @@ const generateZodRoute = async (
               .replaceAll(/^export /gm, ''),
           );
         }
-        const inputTypeName = zod3InputTypeNames.get(entry.key);
-        const typeArguments = inputTypeName
-          ? `${outputType}, zod.ZodTypeDef, ${inputTypeName}`
-          : outputType;
+        // TypeScript cannot infer the type of a recursive schema. Only a
+        // request has to match its model, as the handler passes it on.
+        const type =
+          circular.getModelType && !isWireStep(step)
+            ? getCircularModelType(
+                target,
+                required,
+                partContext,
+                circular.getModelType,
+              )
+            : 'unknown';
+        if (circular.getModelType) {
+          recursiveModels.add(getRefInfo(target.ref, context).name);
+        }
         lines.push(
-          `const ${constName}: zod.${getZodTypeName(zodVariant)}<${typeArguments}> = ${component.zod};`,
+          `const ${constName}: zod.${getZodTypeName(zodVariant)}<${type}> = ${component.zod};`,
         );
       }
       const body = [...lines, `return ${main.zod};`].join('\n');
       const local = getModuleIdentifiers(lines.join('\n'));
       const outer = [
         ...getModuleIdentifiers(main.consts),
-        ...recursiveModels,
         ...[
           ...imports,
           ...getFormatTypeZodImports(body, context.output.override),

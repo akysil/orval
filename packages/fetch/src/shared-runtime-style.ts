@@ -23,7 +23,6 @@ import {
   getDelimitedParameters,
   getArrayResponseSchema,
   getErrorResponseSchemas,
-  getDateOnlyQueryProperties,
   getFormObjectParameters,
   getJsonParameters,
   getExplodeParameters,
@@ -66,7 +65,6 @@ import {
   getBodylessTextResponseCondition,
   getMixedBinaryJsonCondition,
   getIsDatesTransformEnabled,
-  getIsRequestDatesTransformEnabled,
   getMutatorErrorResponses,
   getMutatorSecurity,
   getNoContentSuccessStatuses,
@@ -103,10 +101,7 @@ import {
   wrapSchemaWithDateDeserializer,
 } from './response-helpers';
 import { clientConfigTemplate, RUNTIME_TEMPLATE } from './runtime';
-import {
-  getRequestParameters,
-  withPlainRequestFunctions,
-} from './single-argument';
+import { getRequestParameters, withSeparateArguments } from './single-argument';
 
 /**
  * Whether the request functions use the shared runtime: the fetch client, and
@@ -127,8 +122,8 @@ const usesClientConfig = (
 ) => !!output.override.mutator && !!mutator && !mutator.isHook;
 
 /**
- * For a client built on fetch, before it generates its hooks. Turns off what
- * changes how a request function is called or what it returns, and drops a
+ * For a client built on fetch, before it generates its hooks. Turns
+ * `useSingleArgument` off, as the hooks pass separate arguments, and drops a
  * mutator the shared runtime cannot route (a hook mutator, or one set only per
  * operation or tag), which the hooks would otherwise reference. The fetch
  * client ignores such a mutator the same way.
@@ -137,72 +132,13 @@ export const normalizeSharedRuntimeVerbOptions = (
   verbOptions: GeneratorVerbOptions,
   output: NormalizedOutputOptions,
 ): GeneratorVerbOptions =>
-  withPlainRequestFunctions(
+  withSeparateArguments(
     isSharedRuntimeStyle(output) &&
       verbOptions.mutator &&
       !usesClientConfig(output, verbOptions.mutator)
       ? { ...verbOptions, mutator: undefined }
       : verbOptions,
   );
-
-/**
- * Applies `returnErrors`: the operation takes the shape whose failed responses
- * throw and whose body is returned bare, which `executeResult` turns into
- * `{ data, error }`. A stream or a call with a mutator keeps its own shape.
- */
-const withReturnedErrors = (
-  verbOptions: GeneratorVerbOptions,
-  context: ContextSpec,
-): GeneratorVerbOptions => {
-  const { mutator, override, response } = verbOptions;
-  if (!override.fetch.returnErrors) return verbOptions;
-  const returnErrors =
-    !usesClientConfig(context.output, mutator) &&
-    !getNdJsonMode(response) &&
-    !isStreamingEventStream(
-      { response, mutator: undefined, override },
-      context,
-    );
-  return {
-    ...verbOptions,
-    override: {
-      ...override,
-      fetch: {
-        ...override.fetch,
-        returnErrors,
-        ...(returnErrors
-          ? { forceSuccessResponse: true, includeHttpResponseReturnType: false }
-          : {}),
-      },
-    },
-  };
-};
-
-/**
- * The type of a thrown error's `info`, which follows how the runtime decodes
- * the body: always as text, or by the media type of the response. A wildcard
- * can stand for JSON, so it has the declared type. A response without a body
- * adds nothing, as `info` is optional.
- */
-const getErrorInfoType = (
-  { types }: GeneratorVerbOptions['response'],
-  isText: boolean,
-) => {
-  const infoTypes = new Set(
-    types.errors
-      .filter(({ value }) => value !== 'void')
-      .flatMap((entry) =>
-        getResponseContentTypes([entry]).map((contentType) =>
-          !isText &&
-          (isContentTypeJson(contentType) ||
-            /^(\*|application)\/\*/.test(contentType))
-            ? entry.value || 'unknown'
-            : 'string',
-        ),
-      ),
-  );
-  return infoTypes.size > 0 ? [...infoTypes].join(' | ') : 'unknown';
-};
 
 /**
  * Keeps default-export callbacks stable across operations and distinct from the
@@ -260,14 +196,8 @@ export const getSharedRuntimeImports = (
   );
   const inferredMutator = mutator?.inferred && hasClientMutator;
 
-  const { returnErrors } = override.fetch;
-
   return [
-    {
-      name: returnErrors ? 'executeResult' : 'execute',
-      values: true,
-      importPath: executePath,
-    },
+    { name: 'execute', values: true, importPath: executePath },
     ...(inferredMutator
       ? [
           {
@@ -283,11 +213,7 @@ export const getSharedRuntimeImports = (
       ? []
       : [{ name: 'serializeQuery', values: true, importPath: runtimePath }]),
     {
-      name: returnErrors
-        ? 'ResultCallOptions'
-        : hasEventStream
-          ? 'SseCallOptions'
-          : 'CallOptions',
+      name: hasEventStream ? 'SseCallOptions' : 'CallOptions',
       importPath: inferredMutator ? executePath : runtimePath,
     },
     ...(hasEnvelope ? [{ name: 'ResponseOf', importPath: runtimePath }] : []),
@@ -718,15 +644,9 @@ export const generateSharedRequestFunction = (
       .filter(({ strategy }) => strategy === 'comma')
       .map(({ key }) => key),
     json: getJsonParameters(parameters).map(({ name }) => name),
-    dateOnly: names(queryParams?.dateOnlyParams ?? []),
-    dateOnlyProperties: getDateOnlyQueryProperties(
-      parameters,
-      formObject,
-      context,
-    ),
   })
-    .filter(([, entries]) => entries.length > 0)
-    .map(([key, entries]) => `${key}: ${JSON.stringify(entries)}`);
+    .filter(([, names]) => names.length > 0)
+    .map(([key, names]) => `${key}: ${JSON.stringify(names)}`);
   const paramsEncoding = paramsSerializer
     ? undefined
     : getQueryParamsEncoding(queryParams, 'params');
@@ -818,7 +738,7 @@ export const generateSharedRequestFunction = (
     { operationName, response, mutator: effectiveMutator, override },
     context,
   );
-  const requestSerializer = getIsRequestDatesTransformEnabled(override, context)
+  const requestSerializer = getIsDatesTransformEnabled(override, context)
     ? generateRequestDateSerializer({ operationName, body, context })
     : undefined;
 
@@ -1063,16 +983,10 @@ export const generateSharedRequestFunction = (
     { specProps: props, props, params },
     context,
   );
-  const declaration = `${isFactoryMode ? 'const' : 'export const'} ${operationName} =`;
-  const executeOptions = `{
+  const fetchImplementation = `${isFactoryMode ? 'const' : 'export const'} ${operationName} = ${inferredMutator && override.fetch.asyncInferredMutator ? 'async ' : ''}(${requestParameters.implementation} options?: ${optionsType}) =>
+  execute${inferredMutator ? '' : `<${resultType}>`}({
     ${executeArgs.join(',\n    ')},
-  }`;
-  const fetchImplementation = override.fetch.returnErrors
-    ? `${declaration} <ThrowOnError extends boolean = false>(${requestParameters.implementation} options?: ResultCallOptions<ThrowOnError>) =>
-  executeResult<${resultType}, ${getErrorInfoType(response, (errorResponseType ?? responseType) === 'text')}, ThrowOnError>(() => (${executeOptions}), options?.throwOnError);
-`
-    : `${declaration} ${inferredMutator && override.fetch.asyncInferredMutator ? 'async ' : ''}(${requestParameters.implementation} options?: ${optionsType}) =>
-  execute${inferredMutator ? '' : `<${resultType}>`}(${executeOptions}${inferredMutator ? `, ${getSharedMutatorAlias(context.output)}<${resultType}>` : ''})${mutatorDateTransform};
+  }${inferredMutator ? `, ${getSharedMutatorAlias(context.output)}<${resultType}>` : ''})${mutatorDateTransform};
 `;
 
   const dateTransformImplementations = [dateDeserializer, requestSerializer]
@@ -1088,10 +1002,9 @@ export const generateSharedRequestFunction = (
 };
 
 export const generateSharedClient = (
-  declaredVerbOptions: GeneratorVerbOptions,
+  verbOptions: GeneratorVerbOptions,
   options: GeneratorOptions,
 ): GeneratorClient => {
-  const verbOptions = withReturnedErrors(declaredVerbOptions, options.context);
   const validation = getResponseValidation(verbOptions, options);
   const importVerbOptions = validation
     ? {
@@ -1176,11 +1089,6 @@ export const generateFetchExtraFiles: ClientExtraFilesBuilder = (
       output.override.mutator,
       output.tsconfig,
     );
-    const mutatorImportSpecifier = mutator.default
-      ? mutator.name
-      : mutator.exportName
-        ? `{ ${mutator.exportName} as ${mutator.name} }`
-        : `{ ${mutator.name} }`;
     files.push({
       path: clientConfigOutputPath,
       content:
@@ -1191,7 +1099,7 @@ export const generateFetchExtraFiles: ClientExtraFilesBuilder = (
             output,
             runtimeOutputPath,
           ),
-          mutatorImport: `import ${mutatorImportSpecifier} from '${mutatorPath}';\n`,
+          mutatorImport: `import ${mutator.default ? mutator.name : `{ ${mutator.name} }`} from '${mutatorPath}';\n`,
           mutatorName: mutator.name,
           inferred: mutator.inferred,
           hasSecondArg: mutator.hasSecondArg,

@@ -1884,21 +1884,6 @@ export default defineConfig({
       target: '../specifications/petstore.yaml',
     },
   },
-  returnErrors: {
-    output: {
-      target: '../generated/fetch/return-errors/endpoints.ts',
-      schemas: '../generated/fetch/return-errors/model',
-      client: 'fetch',
-      clean: true,
-      formatter: 'prettier',
-      override: {
-        fetch: { runtimeImplementationStyle: 'shared', returnErrors: true },
-      },
-    },
-    input: {
-      target: '../specifications/petstore.yaml',
-    },
-  },
   // Schemas named `Promise`, `Record` and `Blob` next to the built-ins (#5001).
   schemasNamedLikeGlobals: {
     output: {
@@ -1912,43 +1897,5 @@ export default defineConfig({
     input: {
       target: '../specifications/schemas-named-like-globals.yaml',
     },
-  },
-  dateParameters: {
-    output: {
-      target: '../generated/fetch/date-parameters/endpoints.ts',
-      schemas: '../generated/fetch/date-parameters/model',
-      client: 'fetch',
-      override: { useDates: true },
-      clean: true,
-      formatter: 'prettier',
-    },
-    input: { target: '../specifications/date-parameters.yaml' },
-  },
-  dateParametersShared: {
-    output: {
-      target: '../generated/fetch/date-parameters-shared/endpoints.ts',
-      schemas: '../generated/fetch/date-parameters-shared/model',
-      client: 'fetch',
-      override: {
-        useDates: true,
-        fetch: { runtimeImplementationStyle: 'shared' },
-      },
-      clean: true,
-      formatter: 'prettier',
-    },
-    input: { target: '../specifications/date-parameters.yaml' },
-  },
-  dateParametersFormatType: {
-    output: {
-      target: '../generated/fetch/date-parameters-format-type/endpoints.ts',
-      schemas: '../generated/fetch/date-parameters-format-type/model',
-      client: 'fetch',
-      override: {
-        formatType: { date: { type: 'Date' }, 'date-time': { type: 'Date' } },
-      },
-      clean: true,
-      formatter: 'prettier',
-    },
-    input: { target: '../specifications/date-parameters.yaml' },
   },
 });

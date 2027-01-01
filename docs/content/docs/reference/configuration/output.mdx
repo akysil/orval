@@ -4226,47 +4226,6 @@ await updatePet({ petId: '1', data: { name: 'Rex' }, params: { notify: true } })
 - [`useNamedParameters`](#usenamedparameters) groups the path parameters under `pathParams`, where `data` keeps its name.
 - The `get<Op>Url` helpers keep separate arguments.
 
-### returnErrors
-
-**Type:** `Boolean`
-**Default:** `false`
-
-The generated functions return `{ data, error }`, and throw only when called with `throwOnError: true`. Requires [`runtimeImplementationStyle: 'shared'`](#runtimeimplementationstyle). It applies to `client: 'fetch'` and a custom client function built on it; the other clients ignore it. It can't be combined with [`contentMapper.client`](#contentmapper).
-
-```ts title="orval.config.ts"
-export default defineConfig({
-  petstore: {
-    output: {
-      client: 'fetch',
-      override: {
-        fetch: {
-          runtimeImplementationStyle: 'shared',
-          returnErrors: true,
-        },
-      },
-    },
-  },
-});
-```
-
-```ts
-const { data, error } = await getPet('1');
-if (error) {
-  console.log(error.status, error.info);
-} else {
-  console.log(data.name);
-}
-
-// Returns the pet, or throws the same error
-const pet = await getPet('1', { throwOnError: true });
-```
-
-- `data` is the response body, whatever `includeHttpResponseReturnType` and `forceSuccessResponse` are set to. It is `undefined` for a `204` and for an empty JSON response, so check `error` first.
-- `error.info` is the body of a failed response, typed by the error responses in the spec. It is not validated by `runtimeValidation`, and its dates stay strings.
-- A network failure, an abort, a successful response that can't be parsed and a failed `runtimeValidation` are also returned as `error`, without a `status`.
-- `Awaited<ReturnType<typeof getPet<false>>>` is the type of the result.
-- Streams (`text/event-stream` and NDJSON) and calls with a [`mutator`](#mutator) are generated as without the option.
-
 ### useRuntimeFetcher
 
 **Type:** `Boolean`
@@ -5679,13 +5638,13 @@ export function handleDates(body: any) {
 }
 ```
 
-> If using `fetch` client with `useDates: true`, query and path parameters of type Date are stringified using `toISOString()`. A `format: date` path parameter is sent as `YYYY-MM-DD`, the UTC calendar day. So is a `format: date` query parameter, each item of an array of them, and each such property of a `style: form` or `style: deepObject` object parameter. The `mcp` and `solid-start` clients send query parameters in the same way.
+> If using `fetch` client with `useDates: true`, query and path parameters of type Date are stringified using `toISOString()`. A `format: date` path parameter is sent as `YYYY-MM-DD`, the UTC calendar day. So is a `format: date` query parameter, and each item of an exploded array of them, with the default [`runtimeImplementationStyle: 'inline'`](#runtimeimplementationstyle). With `'shared'`, these query values are sent as the full instant. A date property of a `style: form` object parameter is sent as the full instant with both styles. For a `style: form` array with `explode: false` and no `arrayFormat`, both styles convert the dates to strings without ISO formatting.
 >
 > With `headers: true`, the `fetch`, `axios` and `axios-functions` clients, and the clients with `httpClient: 'fetch'`, `'ky'` or `'axios'`, send a `format: date` header parameter, and each item of an array of them, as `YYYY-MM-DD`, and a `format: date-time` one as the full instant. A custom mutator for Axios receives these values as strings.
 >
 > All other clients that build requests send Date path parameters in the same way, also through a custom mutator.
 >
-> The `axios` and `axios-functions` clients, and the TanStack Query, `swr` and `pinia-colada` clients with `httpClient: 'axios'`, send a `format: date` query parameter, and each item of an array of them, as `YYYY-MM-DD`. A custom mutator or `paramsSerializer` receives these values as strings. Dates in `options.params` and in object parameters are left to Axios, which sends the full instant. The `angular` and `angular-query` clients send `format: date` query parameters as the full instant.
+> The `axios` and `axios-functions` clients, and the TanStack Query, `swr` and `pinia-colada` clients with `httpClient: 'axios'`, send a `format: date` query parameter, and each item of an array of them, as `YYYY-MM-DD`. A custom mutator or `paramsSerializer` receives these values as strings. Dates in `options.params` and in object parameters are left to Axios, which sends the full instant. The `angular`, `angular-query` and `solid-start` clients send `format: date` query parameters as the full instant.
 
 In a JSON request body, `JSON.stringify` calls `Date.toJSON()`, so a `format: date` property is sent as the full instant (`2024-01-15T00:00:00.000Z`). `useDates` alone generates no date serializer for JSON bodies. Set [`useDatesTransform`](#usedatestransform) to send `format: date` properties as `YYYY-MM-DD`.
 
@@ -5843,9 +5802,8 @@ also generates no serializer, since the two shapes can't be walked together on
 the request side — the same conflict with a map-valued `additionalProperties` in
 place of `properties` drops both the serializer and the deserializer. The
 transform does not change query and path parameters, which the `fetch` client
-formats as described under `override.useDates`. The `mcp` client converts
-request bodies only, because its handlers forward a response to the model as
-JSON.
+formats as described under `override.useDates`, and the `mcp` client is not
+transformed.
 
 Wired clients:
 
@@ -5853,7 +5811,6 @@ Wired clients:
   and `solid-query` with `httpClient: 'axios'`;
 - `client: 'fetch'`, plus `react-query`, `vue-query`, `svelte-query`,
   `solid-query`, `swr` and `pinia-colada` under `httpClient: 'fetch'`;
-- `client: 'mcp'`, for request bodies;
 - `client: 'angular'`, both its `HttpClient` services and its `httpResource`
   helpers;
 - `client: 'angular-query'` with `httpClient: 'angular'`.

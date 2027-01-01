@@ -206,8 +206,6 @@ export function generateTargetMutatorImports(
   implementation: string,
   oneMore?: boolean,
 ): string {
-  const emittedValueImports = new Set<string>();
-  const emittedTypeImports = new Set<string>();
   let data = '';
 
   if (target.mutators) {
@@ -215,8 +213,6 @@ export function generateTargetMutatorImports(
       mutators: target.mutators,
       implementation,
       oneMore,
-      emittedValueImports,
-      emittedTypeImports,
     });
   }
 
@@ -224,8 +220,6 @@ export function generateTargetMutatorImports(
     data += generateMutatorImports({
       mutators: target.clientMutators,
       oneMore,
-      emittedValueImports,
-      emittedTypeImports,
     });
   }
 
@@ -241,8 +235,6 @@ export function generateTargetMutatorImports(
     data += generateMutatorImports({
       mutators: filterUsedMutators(optionalMutators, implementation),
       oneMore,
-      emittedValueImports,
-      emittedTypeImports,
     });
   }
 
